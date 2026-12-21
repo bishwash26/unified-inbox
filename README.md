@@ -106,8 +106,9 @@ python desktop/launch.py              # runs the app from source (add --browser 
 pyinstaller --noconfirm desktop/unified-inbox.spec   # builds dist/ for this computer
 ```
 
-Pushing a tag like `v0.1.0` runs `.github/workflows/desktop.yml`, which tests and builds on macOS, Windows and Linux
-and attaches the three downloads to a GitHub Release. Run the workflow by hand to build without releasing.
+Publishing a GitHub Release (Releases › Draft a new release, with a tag like `v0.1.0`) runs
+`.github/workflows/desktop.yml`, which tests and builds on macOS, Windows and Linux and attaches the three downloads
+to that release about ten minutes later. Run the workflow by hand to build without releasing.
 PyInstaller can't cross-compile, so each download is built on its own operating system.
 
 ## Server version (optional)

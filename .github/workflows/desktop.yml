@@ -1,10 +1,11 @@
 # Builds the desktop app for macOS, Windows and Linux.
-# Push a tag such as v0.1.0 to publish the downloads on a GitHub Release; "Run workflow" builds them without a release.
+# Publishing a GitHub Release (Releases > Draft a new release) attaches the three downloads to it;
+# "Run workflow" builds them as artifacts without a release.
 name: Desktop app
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,7 @@ jobs:
         run: python -m pytest -q
       - name: Build
         env:
-          APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
+          APP_VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || '0.0.0' }}
         run: pyinstaller --noconfirm desktop/unified-inbox.spec
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -54,7 +55,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -64,10 +65,8 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Publish release
+      - name: Attach downloads to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "Unified Inbox $TAG" \
-            --notes "Download the file for your computer, unzip it and open Unified Inbox. See the README for first-run steps."
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
