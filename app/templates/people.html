@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row">
+  <h1>People</h1>
+  {% if pending %}<a class="pill warnpill" href="/review">{{ pending }} possible match{{ "es" if pending != 1 }} to review</a>{% endif %}
+</div>
+<form class="filters" method="get">
+  <input name="q" value="{{ q }}" placeholder="Search name, phone, email">
+  <select name="show">
+    <option value="open" {{ "selected" if show == "open" }}>Waiting on staff</option>
+    <option value="all" {{ "selected" if show == "all" }}>Everyone</option>
+  </select>
+  <button>Filter</button>
+</form>
+<table class="list">
+  <thead><tr><th>Person</th><th>Channels</th><th>Open questions</th><th>Last message</th></tr></thead>
+  <tbody>
+  {% for p in persons %}
+    <tr>
+      <td><a href="/people/{{ p.id }}">{{ p.display_name or "Unknown" }}</a>
+        <div class="muted small">{{ (p.summary or "")[:140] }}</div></td>
+      <td>{% for ch, n in (channels.get(p.id) or {}).items() %}<span class="chip ch-{{ ch }}">{{ ch }}{% if n > 1 %} ×{{ n }}{% endif %}</span>{% endfor %}</td>
+      <td>{% if open_counts.get(p.id) %}<b>{{ open_counts[p.id] }}</b>{% if high_counts.get(p.id) %} <span class="chip high">{{ high_counts[p.id] }} urgent</span>{% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td class="muted small">{{ p.last_message_at.strftime("%d %b %H:%M") if p.last_message_at else "" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">Nobody here yet. Messages appear once a channel sends them to this app (see Settings).</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if total > 300 %}<p class="muted">Showing 300 of {{ total }}. Search to narrow it down.</p>{% endif %}
+{% endblock %}

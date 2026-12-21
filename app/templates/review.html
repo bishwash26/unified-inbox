@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Review queue</h1>
+<p class="muted">The system isn't sure whether these are the same person. Your answers link or separate them, and are kept as labelled data for tuning. {{ decided }} answered so far.</p>
+{% for it in items %}
+{% set a = contacts[it.contact_a_id] %}{% set b = contacts[it.contact_b_id] %}
+<div class="card pair">
+  <div class="row"><b>Match score {{ "%.0f"|format(it.score * 100) }}%</b> <span class="muted small">{{ it.reasons|join("; ") }}</span></div>
+  <div class="cols">
+    {% for c in [a, b] %}
+    <div>
+      <p><span class="chip ch-{{ c.channel }}">{{ c.channel }}</span> {{ c.handle }}{% if c.display_name %} · <b>{{ c.display_name }}</b>{% endif %}</p>
+      {% if c.person_id %}<p class="small"><a href="/people/{{ c.person_id }}">Open profile</a></p>{% endif %}
+      {% for m in snippets[c.id] %}<p class="snippet small">{{ m.body[:220] }}</p>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/review/{{ it.id }}" class="row">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <button name="decision" value="same">Same person</button>
+    <button name="decision" value="different" class="secondary">Different people</button>
+  </form>
+</div>
+{% else %}
+<p class="muted">Nothing to review.</p>
+{% endfor %}
+{% endblock %}

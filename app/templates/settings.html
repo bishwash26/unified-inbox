@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Settings</h1>
+<section class="card">
+  <h2>Connect your channels</h2>
+  <p><b>Chatwoot</b>: in Chatwoot, go to Settings › Integrations › Webhooks, add this URL and tick <i>Message created</i>:</p>
+  <pre>{{ base }}/webhooks/chatwoot/{{ org.ingest_key if user.role == "owner" else "(owner only)" }}</pre>
+  <p><b>Any other inbox</b>: POST JSON to <code>{{ base }}/api/v1/messages</code> with header <code>X-Ingest-Key</code>:</p>
+  <pre>{"channel": "whatsapp", "handle": "+919812345678", "sender_name": "Priya", "body": "Can I check in early?"}</pre>
+  {% if user.role == "owner" %}
+  <p class="muted small">Ingest key: <code>{{ org.ingest_key }}</code>. Treat it like a password.</p>
+  <form method="post" action="/settings/rotate-key"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="secondary">Replace key</button> <span class="muted small">The old URL stops working at once.</span></form>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Team</h2>
+  <ul>{% for m in members %}<li>{{ m.email }} <span class="chip">{{ m.role }}</span>{% if not m.user_sub and settings.auth_mode == "supabase" %} <span class="muted small">hasn't signed in yet</span>{% endif %}</li>{% endfor %}</ul>
+  {% if user.role == "owner" %}
+  <form method="post" action="/settings/invite" class="row">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input type="email" name="email" placeholder="colleague@business.com" required>
+    <button>Add to team</button>
+  </form>
+  <p class="muted small">They sign in with this email. Nothing is emailed from here.</p>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>AI agent</h2>
+  <p>{% if settings.anthropic_api_key_set and settings.agent_enabled %}Summaries use Claude ({{ settings.agent_model }}).{% else %}No ANTHROPIC_API_KEY set, so summaries use simple rules.{% endif %}</p>
+</section>
+{% endblock %}

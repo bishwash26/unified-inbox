@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Unified Inbox{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if user %}
+<header class="top">
+  <a class="brand" href="/">Unified Inbox</a>
+  <nav>
+    <a href="/">People</a>
+    <a href="/review">Review queue</a>
+    <a href="/settings">Settings</a>
+  </nav>
+  <form method="post" action="/logout" class="inline">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <span class="muted">{{ user.email }}</span>
+    <button class="link">Sign out</button>
+  </form>
+</header>
+{% endif %}
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

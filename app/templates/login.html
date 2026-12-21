@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Unified Inbox{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Sign in</h1>
+  {% if error == "not-invited" %}<p class="error">This email isn't on the team yet. Ask the owner to invite you.</p>{% endif %}
+  {% if settings.auth_mode == "supabase" %}
+    <div id="cfg" data-url="{{ settings.supabase_url }}" data-key="{{ settings.supabase_anon_key }}"></div>
+    <form id="magic">
+      <label>Work email <input type="email" name="email" required autocomplete="email"></label>
+      <button>Email me a sign-in link</button>
+    </form>
+    <p id="status" class="muted"></p>
+    <script type="module" src="/static/login.js"></script>
+  {% else %}
+    <p class="warn">Development sign-in: no password. Disabled when APP_ENV=production.</p>
+    <form method="post" action="/auth/dev-login">
+      <label>Email <input type="email" name="email" required></label>
+      <button>Sign in</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

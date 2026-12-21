@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ p.display_name }} · Unified Inbox{% endblock %}
+{% block content %}
+<div class="row"><h1>{{ p.display_name or "Unknown" }}</h1>
+  <form method="post" action="/people/{{ p.id }}/refresh"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="secondary">Refresh summary</button></form>
+</div>
+<div class="grid">
+<section>
+  <div class="card">
+    <h2>Summary</h2>
+    {% if p.summary_error %}<p class="error">Last summary attempt failed: {{ p.summary_error }}</p>{% endif %}
+    <p>{{ p.summary or "No summary yet." }}</p>
+    {% if p.profile_facts %}<ul class="facts">{% for f in p.profile_facts %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+    <p class="muted small">{% if p.summary_source %}Written by {{ p.summary_source }}{% endif %}{% if p.summary_updated_at %}, {{ p.summary_updated_at.strftime("%d %b %H:%M") }}{% endif %}</p>
+  </div>
+
+  <div class="card">
+    <h2>Questions for staff</h2>
+    {% for q in questions %}
+    <div class="question {{ q.status }}" id="q{{ q.id }}">
+      <div class="qhead"><span class="chip {{ q.priority }}">{{ q.priority }}</span> <span class="chip">{{ q.category.replace("_", " ") }}</span>
+        {% if q.status != "open" %}<span class="chip done">{{ q.status }}</span>{% endif %}</div>
+      <p class="qtext">{{ q.text }}</p>
+      {% if q.source_message_ids %}<p class="muted small">From {% for mid in q.source_message_ids %}<a href="#m{{ mid }}">message {{ mid }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if q.status == "open" %}
+      <form method="post" action="/questions/{{ q.id }}/answer" class="answer">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <textarea name="answer" rows="3" required placeholder="Your answer">{{ q.suggested_reply }}</textarea>
+        {% if "[" in q.suggested_reply %}<p class="warn small">Fill in the [bracketed] parts before sending.</p>{% endif %}
+        <div class="row">
+          <label class="small"><input type="checkbox" name="send" value="1"> Send to the customer on their latest conversation</label>
+          <button>Save answer</button>
+        </div>
+      </form>
+      <form method="post" action="/questions/{{ q.id }}/dismiss"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="link small">Dismiss</button></form>
+      {% else %}
+      <p><b>Answer:</b> {{ q.answer or "(dismissed)" }}</p>
+      <p class="muted small">{{ q.answered_by }}{% if q.answered_at %}, {{ q.answered_at.strftime("%d %b %H:%M") }}{% endif %}{% if q.delivery %} · {{ q.delivery }}{% endif %}</p>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="muted">Nothing waiting on staff.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<aside>
+  <div class="card">
+    <h2>Linked channels</h2>
+    <ul class="contacts">
+    {% for c in contacts %}
+      <li><span class="chip ch-{{ c.channel }}">{{ c.channel }}</span> {{ c.handle }}{% if c.display_name %} <span class="muted">({{ c.display_name }})</span>{% endif %}
+        {% if contacts|length > 1 %}
+        <form method="post" action="/contacts/{{ c.id }}/separate" class="inline"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="link small" title="Not the same person">Separate</button></form>
+        {% endif %}</li>
+    {% endfor %}
+    </ul>
+  </div>
+  <div class="card">
+    <h2>Why these are linked</h2>
+    {% for e in events %}
+      <p class="small"><span class="chip">{{ e.kind }}</span> {{ contact_label.get(e.contact_a_id, "") }}{% if e.kind != "split" %} ↔ {{ contact_label.get(e.contact_b_id, "") }}{% endif %}<br><span class="muted">{{ e.reason }}{% if e.chatwoot_synced %} · Chatwoot: {{ e.chatwoot_synced }}{% endif %}</span></p>
+    {% else %}<p class="muted small">One channel only.</p>{% endfor %}
+  </div>
+</aside>
+</div>
+
+<section class="card">
+  <h2>All messages</h2>
+  {% for m in messages %}
+  <div class="msg {{ m.direction }}" id="m{{ m.id }}">
+    <div class="muted small"><span class="chip ch-{{ m.channel }}">{{ m.channel }}</span> #{{ m.id }} · {{ m.sender_name }} · {{ m.sent_at.strftime("%d %b %Y %H:%M") }}</div>
+    <div class="body">{{ m.body }}</div>
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

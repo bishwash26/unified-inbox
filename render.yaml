@@ -1,0 +1,38 @@
+# Render Blueprint: one web service built from the Dockerfile.
+# The database and sign-in live in Supabase (free tier), so nothing here costs money on Render's free plan,
+# though free web services sleep when idle. Values marked sync: false are entered in Render's dashboard.
+services:
+  - type: web
+    name: unified-inbox
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTH_MODE
+        value: supabase
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: PUBLIC_BASE_URL
+        sync: false   # e.g. https://unified-inbox.onrender.com
+      - key: DATABASE_URL
+        sync: false   # Supabase > Connect > Session pooler URI
+      - key: SUPABASE_URL
+        sync: false   # https://<project-ref>.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false   # Supabase > Project settings > API keys (publishable/anon key, safe for browsers)
+      - key: ANTHROPIC_API_KEY
+        sync: false   # optional: without it, summaries use simple rules
+      - key: DEFAULT_PHONE_REGION
+        value: IN
+      - key: CHATWOOT_BASE_URL
+        sync: false   # optional
+      - key: CHATWOOT_ACCOUNT_ID
+        sync: false   # optional
+      - key: CHATWOOT_API_TOKEN
+        sync: false   # optional
+      - key: CHATWOOT_WEBHOOK_SECRET
+        sync: false   # optional, from Chatwoot's webhook settings
+      - key: CHATWOOT_SYNC_MERGES
+        value: "false"

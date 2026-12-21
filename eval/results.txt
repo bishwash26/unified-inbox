@@ -1,0 +1,9 @@
+Dataset: eval/data/test.jsonl: 872 messages, 650 contacts, 350 real people, 380 true pairs
+Thresholds: auto-merge >= 0.97, review >= 0.5
+
+Method                             Precision  Recall     F1  Review queue
+Same-name baseline                     0.566   0.597  0.581             0
+Exact identifiers only                 1.000   0.305  0.468             0
+Exact + fuzzy (automatic only)         1.000   0.426  0.598 136 (109 same)
+Exact + fuzzy + review answered        1.000   0.795  0.886             0
+Ceiling (every candidate reviewed)     1.000   0.937  0.967           769

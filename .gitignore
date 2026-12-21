@@ -1,0 +1,6 @@
+__pycache__/
+*.db
+.env
+.pytest_cache/
+eval/data/*.jsonl
+eval/agent_examples.md
