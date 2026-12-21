@@ -26,7 +26,7 @@ if MAC:
     exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Unified Inbox", console=False)  # noqa: F821
     coll = COLLECT(exe, a.binaries, a.datas, name="Unified Inbox")  # noqa: F821
     app = BUNDLE(coll, name="Unified Inbox.app", bundle_identifier="io.github.bishwash26.unifiedinbox",  # noqa: F821
-                 info_plist={"CFBundleShortVersionString": os.getenv("APP_VERSION", "0.1.0"),
+                 info_plist={"CFBundleShortVersionString": os.getenv("APP_VERSION", "0.1.0").lstrip("v"),
                              "NSHighResolutionCapable": True})
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, [],  # noqa: F821
