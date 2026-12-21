@@ -9,11 +9,13 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .agent import AgentError, AgentMessage, get_agent
-from .chatwoot import ChatwootClient, InboundMessage
+from .chatwoot import ChatwootClient
+from .inbound import InboundMessage
+from .meta import REPLY_WINDOW, MetaClient, MetaError
 from .config import get_settings
 from .identity.pipeline import body_identifiers, handle_identifiers, profile_identifiers
 from .identity.normalize import normalize_name
@@ -131,7 +133,7 @@ def resolve_org(db: Session, org: Org) -> set[int]:
             heir = took.most_common(1)[0][0] if took else None
             if heir:
                 for q in list(p.questions):
-                    q.person_id = heir
+                    q.person = persons[heir]  # move through the relationship, or deleting p cascades to them
             db.delete(p)
         db.flush()
 
@@ -262,9 +264,10 @@ def process_org(db: Session, org: Org, client=None) -> dict:
     changed = resolve_org(db, org)
     ran = 0
     for p in db.scalars(select(Person).where(Person.org_id == org.id)):
-        if p.id in changed or not p.summary_hash:
-            if summarise_person(db, p, client=client):
-                ran += 1
+        # summarise_person skips anyone whose messages are the same as last time, so this only costs a query
+        # each, and it catches profiles that a staff "same person" answer merged before this ran
+        if summarise_person(db, p, client=client):
+            ran += 1
     db.commit()
     return {"persons_changed": len(changed), "summaries": ran}
 
@@ -296,7 +299,24 @@ def _deliver(db: Session, org: Org, target: Message, text: str, user_email: str,
              transport: httpx.BaseTransport | None) -> str:
     """Send one message into the conversation `target` belongs to. Returns a short status."""
     s = get_settings()
-    if target.conversation_ref.startswith("chatwoot:") and s.chatwoot_configured:
+    ref = target.conversation_ref
+    if ref.startswith(("wa:", "ig:")):
+        name = "WhatsApp" if ref.startswith("wa:") else "Instagram"
+        last_in = db.scalar(select(func.max(Message.sent_at)).where(
+            Message.org_id == org.id, Message.conversation_ref == ref, Message.direction == "in"))
+        if last_in is not None and now() - _aware(last_in) > REPLY_WINDOW:
+            return f"not sent on {target.channel}: over 24 hours since their last {name} message"
+        client = MetaClient(s.meta_graph_version, s.whatsapp_access_token, s.instagram_access_token)
+        try:
+            if ref.startswith("wa:"):
+                _, phone_number_id, wa_id = ref.split(":", 2)
+                client.send_whatsapp(phone_number_id, wa_id, text)
+            else:
+                client.send_instagram(ref.split(":", 2)[2], text)
+            status = f"sent on {target.channel}"
+        except (MetaError, httpx.HTTPError) as e:
+            return f"not sent on {target.channel}: {e if isinstance(e, MetaError) else type(e).__name__}"
+    elif target.conversation_ref.startswith("chatwoot:") and s.chatwoot_configured:
         conv_id = int(target.conversation_ref.split(":", 1)[1])
         try:
             ChatwootClient(s.chatwoot_base_url, s.chatwoot_account_id, s.chatwoot_api_token, transport).send_reply(conv_id, text)
@@ -313,7 +333,7 @@ def _deliver(db: Session, org: Org, target: Message, text: str, user_email: str,
         except httpx.HTTPError as e:
             return f"not sent on {target.channel}: outbound webhook error ({type(e).__name__})"
     else:
-        return f"not sent on {target.channel}: connect Chatwoot or an outbound webhook"
+        return f"not sent on {target.channel}: no way to reply on this channel is connected"
     db.add(Message(org_id=org.id, contact_id=target.contact_id, external_id=f"reply:{secrets.token_hex(8)}",
                    channel=target.channel, direction="out", conversation_ref=target.conversation_ref,
                    sender_name=user_email, body=text, sent_at=now()))

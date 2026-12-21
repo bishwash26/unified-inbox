@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
@@ -23,7 +23,9 @@ from sqlalchemy.orm import Session
 
 from . import auth
 from .auth import COOKIE, User, check_csrf, current_user
-from .chatwoot import InboundMessage, parse_message_created, verify_signature
+from .chatwoot import parse_message_created, verify_signature
+from .inbound import InboundMessage
+from . import meta
 from .config import get_settings
 from .db import SessionLocal, init_db
 from .models import Contact, Membership, MergeEvent, Message, Org, Person, Question, ReviewItem
@@ -169,8 +171,7 @@ def inbox(request: Request, sent: str = "", user: User = Depends(current_user), 
     cards.sort(key=lambda c: (-c["urgent"], -(c["p"].last_message_at.timestamp() if c["p"].last_message_at else 0)))
     pending = db.scalar(select(func.count()).select_from(ReviewItem).where(ReviewItem.org_id == org.id, ReviewItem.status == "pending"))
     s = get_settings()
-    return render(request, "inbox.html", user, cards=cards, pending=pending, sent=sent,
-                  can_send=s.chatwoot_configured or bool(s.outbound_webhook_url))
+    return render(request, "inbox.html", user, cards=cards, pending=pending, sent=sent, can_send=s.can_send)
 
 
 @app.post("/people/{pid}/reply")
@@ -478,6 +479,56 @@ def api_ingest(payload: InboundIn | list[InboundIn], background: BackgroundTasks
     if created:
         background.add_task(run_processing, org.id)
     return {"received": len(items), "created": created}
+
+
+@app.get("/webhooks/meta/{key}")
+def meta_webhook_check(key: str, request: Request, db: Session = Depends(get_db)):
+    """Meta's one-time check when you save the callback URL in the App Dashboard."""
+    _org_by_key(db, key)
+    q = request.query_params
+    s = get_settings()
+    if (q.get("hub.mode") == "subscribe" and s.meta_verify_token
+            and secrets.compare_digest(q.get("hub.verify_token", ""), s.meta_verify_token)):
+        return PlainTextResponse(q.get("hub.challenge", ""))
+    raise HTTPException(403, "Verify token doesn't match META_VERIFY_TOKEN")
+
+
+@app.post("/webhooks/meta/{key}")
+async def meta_webhook(key: str, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """WhatsApp and Instagram messages, straight from Meta. One callback URL serves both."""
+    org = _org_by_key(db, key)
+    raw = await request.body()
+    s = get_settings()
+    if not s.meta_secrets:
+        raise HTTPException(503, "Set META_APP_SECRET to receive WhatsApp and Instagram messages")
+    if not meta.verify_signature(s.meta_secrets, request.headers.get("x-hub-signature-256"), raw):
+        raise HTTPException(401, "Bad signature")
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        raise HTTPException(400, "Body is not JSON")
+    kind = payload.get("object") if isinstance(payload, dict) else None
+    if kind == "whatsapp_business_account":
+        msgs = meta.parse_whatsapp(payload)
+    elif kind == "instagram":
+        msgs = meta.parse_instagram(payload)
+        client = meta.MetaClient(s.meta_graph_version, instagram_token=s.instagram_access_token)
+        known = {h for (h,) in db.execute(select(Contact.handle).where(
+            Contact.org_id == org.id, Contact.channel == "instagram", Contact.display_name != ""))}
+        for m in msgs:  # Instagram webhooks carry no name; look it up once per new customer
+            if m.handle not in known:
+                m.sender_name = client.instagram_name(m.handle.split(":", 1)[1])
+                known.add(m.handle)
+    else:
+        return {"ignored": True}
+    created = 0
+    for m in msgs:
+        _, new = services.ingest_message(db, org, m)
+        created += new
+    db.commit()
+    if created:
+        background.add_task(run_processing, org.id)
+    return {"created": created}  # Meta only needs a 200; it retries anything else for days
 
 
 @app.post("/webhooks/chatwoot/{key}")

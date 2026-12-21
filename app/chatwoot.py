@@ -1,4 +1,4 @@
-"""Chatwoot integration: parse webhooks, verify signatures, merge contacts, send replies.
+"""Optional Chatwoot integration (the direct WhatsApp and Instagram connections are in meta.py): parse webhooks, verify signatures, merge contacts, send replies.
 
 API shapes checked against developers.chatwoot.com (Dec 2026):
 - merge:  POST /api/v1/accounts/{account_id}/actions/contact_merge {base_contact_id, mergee_contact_id}
@@ -14,10 +14,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import httpx
+
+from .inbound import InboundMessage  # noqa: F401 - re-exported
 
 CHANNEL_MAP = {
     "channel::whatsapp": "whatsapp", "channel::email": "email", "channel::webwidget": "webchat",
@@ -25,21 +26,6 @@ CHANNEL_MAP = {
     "channel::instagram": "instagram", "channel::facebookpage": "facebook", "channel::line": "line",
     "channel::api": "api", "channel::voice": "phone",
 }
-
-
-@dataclass
-class InboundMessage:
-    external_id: str
-    channel: str
-    handle: str
-    body: str
-    sender_name: str = ""
-    sent_at: datetime | None = None
-    conversation_ref: str = ""
-    direction: str = "in"
-    profile_phone: str = ""
-    profile_email: str = ""
-    chatwoot_contact_id: int | None = None
 
 
 def verify_signature(secret: str, timestamp: str | None, signature: str | None, raw_body: bytes,

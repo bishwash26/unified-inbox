@@ -1,4 +1,5 @@
 # Render Blueprint: one web service built from the Dockerfile.
+# WhatsApp and Instagram connect straight to Meta's APIs (no Chatwoot needed).
 # The database and sign-in live in Supabase (free tier), so nothing here costs money on Render's free plan,
 # though free web services sleep when idle. Values marked sync: false are entered in Render's dashboard.
 services:
@@ -26,6 +27,16 @@ services:
         sync: false   # optional: without it, summaries use simple rules
       - key: DEFAULT_PHONE_REGION
         value: IN
+      - key: META_APP_SECRET
+        sync: false   # Meta app > App settings > Basic > App secret
+      - key: INSTAGRAM_APP_SECRET
+        sync: false   # optional: Instagram > API setup with Instagram login > Instagram app secret
+      - key: META_VERIFY_TOKEN
+        generateValue: true   # copy it from Render into the Meta webhook settings
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false   # WhatsApp > API Setup (temporary 24-hour token) or a system user token
+      - key: INSTAGRAM_ACCESS_TOKEN
+        sync: false   # Instagram > API setup with Instagram login > Generate token
       - key: CHATWOOT_BASE_URL
         sync: false   # optional
       - key: CHATWOOT_ACCOUNT_ID

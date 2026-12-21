@@ -12,7 +12,8 @@ Staff answer them in one go, and each answer goes back on the channel where its 
 - **Review queue** asks staff "same person?" when the evidence is in between.
 - **Cheap AI:** the default model is Claude Haiku 5.5 at low effort, called once per customer whose messages changed.
   Answering and sending make no model calls. With no API key, simple rules find the questions for free.
-- **Works with Chatwoot** (webhooks in, its API to reply) and with **any other inbox** through a small JSON API.
+- **Direct WhatsApp and Instagram:** messages come straight from Meta's webhooks and replies go out through Meta's APIs,
+  with no inbox service in between. Chatwoot and a small JSON API remain as optional ways in.
 
 ## Answering customers
 
@@ -22,11 +23,19 @@ channels, a short summary and every open question, with the message it came from
 
 1. Each question is matched to the conversation(s) it was asked in (`app/services.py`, `send_answers`).
 2. Answers bound for the same conversation are joined into one message.
-3. Each message is posted to its Chatwoot conversation, so the customer gets a WhatsApp reply on WhatsApp and an
-   Instagram reply on Instagram. If a question was asked on two channels, it's answered on both.
+3. Each message goes out through that channel's own API (WhatsApp Cloud API, Instagram messaging), so the customer gets
+   a WhatsApp reply on WhatsApp and an Instagram reply on Instagram. If a question was asked on two channels, it's
+   answered on both.
 
-**Save only** records the answers without sending. If a reply can't be sent (Chatwoot not connected, or an error), its
+Both channels only allow free-form replies within **24 hours** of the customer's last message there. After that the
+app doesn't try: the question stays in the Inbox marked "over 24 hours". (WhatsApp would need an approved template
+message, which this app doesn't send yet.)
+
+**Save only** records the answers without sending. If a reply can't be sent (channel not connected, over 24 hours, or an error), its
 question stays in the Inbox with your answer filled in, ready to send again.
+
+Instagram webhooks carry no phone number, so a WhatsApp chat and an Instagram DM from the same person usually match by
+name only. That lands in the review queue as "same person?", and once you confirm, their questions share one card.
 
 ## Cost of the AI model
 
@@ -35,6 +44,10 @@ One call reads a customer's recent messages (about 1,000-3,000 tokens) and write
 answers (about 500-1,000 tokens, including thinking at low effort). That's roughly $0.0003-0.0008 per call. A call runs
 when a customer's messages change, so 1,000 incoming messages cost about **$0.30-0.80**, and less when messages arrive in
 batches. Set `AGENT_PROVIDER=none` (or no key) for zero cost with rule-based questions and no drafted answers.
+
+**Messaging costs:** Meta gives each WhatsApp business number 1,000 free service messages a month (since October 1,
+2026), then charges per message; replies inside the 24-hour window are service messages. Instagram messaging has no
+per-message charge.
 
 ## How identity resolution works
 
@@ -106,12 +119,43 @@ Open http://localhost:8000, sign in with any email (the first one becomes the ow
 3. **Claude:** create an API key in the Claude Console and set `ANTHROPIC_API_KEY`. Leave `AGENT_MODEL` empty for Claude
    Haiku 5.5. Without a key, questions are found by simple rules.
 4. Open the app and sign in. **The first person to sign in becomes the owner**, so do this before sharing the URL.
-5. **Chatwoot:** connect it as below and set `CHATWOOT_BASE_URL`, `CHATWOOT_ACCOUNT_ID` and `CHATWOOT_API_TOKEN` so
-   replies can be sent.
+5. **WhatsApp and Instagram:** follow the next section and put the tokens in Render.
+
+## Connect WhatsApp and Instagram (demo setup, free)
+
+A demo needs no registered business. Meta's app stays in development mode, which is enough for you and a few testers.
+Meta renames dashboard menus often, so the labels below may differ slightly.
+
+1. **Meta app:** at developers.facebook.com, sign in with Facebook, choose Create app, and pick the use cases for
+   WhatsApp and Instagram messaging. Meta creates a business portfolio for you if you don't have one.
+   From App settings › Basic, copy the **App secret** into Render as `META_APP_SECRET`.
+2. **Webhook:** in Render, copy the generated `META_VERIFY_TOKEN`. In the app's Settings page, copy the callback URL
+   (`https://<your-app>/webhooks/meta/<ingest key>`). Enter both in the Meta app's webhook settings for WhatsApp and for
+   Instagram, and subscribe to the **messages** field. Meta calls the URL once to check the token.
+3. **WhatsApp:** under WhatsApp › API Setup, Meta gives a free test number. Add up to 5 recipient phone numbers (yours,
+   a friend's) and confirm each with the code Meta sends. Copy the access token into `WHATSAPP_ACCESS_TOKEN`.
+   The token on that page lasts 24 hours; for a lasting one, create a system user in Business settings, give it the
+   app and the WhatsApp account, and generate a token with `whatsapp_business_messaging`.
+   Message the test number from one of the added phones to try it.
+4. **Instagram:** switch the Instagram account to a professional (business or creator) account. Under Instagram ›
+   API setup with Instagram login, add the account, generate a token (it lasts 60 days) and copy it into
+   `INSTAGRAM_ACCESS_TOKEN`. While the app is in development mode, only accounts with a role on the app can message it:
+   add your test accounts under App roles › Roles as Instagram testers, and accept the invite in each account.
+   If Instagram webhooks fail the signature check, also set `INSTAGRAM_APP_SECRET` from the same page.
+5. Send "Can I have early check-in?" on WhatsApp and "Can I get a free spa?" from Instagram. Both appear in the Inbox;
+   confirm the match in the review queue and answer them on one card.
+
+Going live for real customers needs Meta business verification and app review (`whatsapp_business_messaging`,
+`instagram_business_manage_messages`), and a WhatsApp number of your own.
 
 ## Getting messages in
 
-**Chatwoot** (WhatsApp, email, Instagram, Facebook, web chat and more): Settings › Integrations › Webhooks, URL `https://<your-app>/webhooks/chatwoot/<ingest key>`, event *Message created*.
+**WhatsApp and Instagram:** direct from Meta, as above.
+
+**Email:** not connected directly yet. Forward mail to the JSON API from a mail service's inbound webhook, or use
+Chatwoot.
+
+**Chatwoot** (optional, for email, web chat and other channels): Settings › Integrations › Webhooks, URL `https://<your-app>/webhooks/chatwoot/<ingest key>`, event *Message created*.
 Put the webhook's secret in `CHATWOOT_WEBHOOK_SECRET` to check signatures. The `message_created` payload isn't documented
 in Chatwoot's API reference, so `app/chatwoot.py` reads it defensively; check it against a real delivery.
 
@@ -127,7 +171,9 @@ Replies for these go to `OUTBOUND_WEBHOOK_URL` as JSON with the channel, handle 
 
 ## What's next
 
-- Move per-org Chatwoot credentials from env vars into the database (encrypted) for multi-tenant selling.
+- Move per-org Meta and Chatwoot credentials from env vars into the database (encrypted) for multi-tenant selling.
+- WhatsApp template messages, so a reply can still go out after the 24-hour window.
+- Email in and out directly (an inbound-mail webhook plus SMTP or a mail API).
 - Debounce re-resolution and run it in a worker with a Postgres advisory lock once volume grows.
 - Learn the fuzzy weights from the review answers (or plug in Splink) instead of hand-set weights.
 - Alembic migrations (tables are created at start-up for now).

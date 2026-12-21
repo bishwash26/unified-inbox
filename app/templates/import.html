@@ -35,7 +35,7 @@
 </div>
 <section class="card">
   <h2>Live channels</h2>
-  <p>Connect Chatwoot in <a href="/settings">Settings</a> for WhatsApp, email, Instagram and the rest. Any other tool can post messages to the API:</p>
+  <p>Connect WhatsApp and Instagram in <a href="/settings">Settings</a>. Any other tool can post messages to the API:</p>
   <pre>POST {{ base }}/api/v1/messages
 X-Ingest-Key: {{ org.ingest_key if user.role == "owner" else "(owner only)" }}
 {"channel": "whatsapp", "handle": "+61491570110", "sender_name": "Priya", "body": "Can I check in early?"}</pre>

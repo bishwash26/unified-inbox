@@ -39,7 +39,15 @@ class Settings:
     agent_effort: str = field(default_factory=lambda: os.getenv("AGENT_EFFORT", "low"))  # Claude: low | medium | high
     agent_enabled: bool = field(default_factory=lambda: _bool("AGENT_ENABLED", True))
 
-    # Chatwoot (optional)
+    # WhatsApp and Instagram, connected directly through Meta (see app/meta.py)
+    meta_app_secret: str = field(default_factory=lambda: os.getenv("META_APP_SECRET", ""))
+    instagram_app_secret: str = field(default_factory=lambda: os.getenv("INSTAGRAM_APP_SECRET", ""))
+    meta_verify_token: str = field(default_factory=lambda: os.getenv("META_VERIFY_TOKEN", ""))
+    whatsapp_access_token: str = field(default_factory=lambda: os.getenv("WHATSAPP_ACCESS_TOKEN", ""))
+    instagram_access_token: str = field(default_factory=lambda: os.getenv("INSTAGRAM_ACCESS_TOKEN", ""))
+    meta_graph_version: str = field(default_factory=lambda: os.getenv("META_GRAPH_VERSION", "v26.0"))
+
+    # Chatwoot (optional, instead of or beside the direct connections)
     chatwoot_base_url: str = field(default_factory=lambda: os.getenv("CHATWOOT_BASE_URL", "").rstrip("/"))
     chatwoot_account_id: str = field(default_factory=lambda: os.getenv("CHATWOOT_ACCOUNT_ID", ""))
     chatwoot_api_token: str = field(default_factory=lambda: os.getenv("CHATWOOT_API_TOKEN", ""))
@@ -52,6 +60,15 @@ class Settings:
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() == "production"
+
+    @property
+    def meta_secrets(self) -> list[str]:
+        return [x for x in (self.meta_app_secret, self.instagram_app_secret) if x]
+
+    @property
+    def can_send(self) -> bool:
+        return bool(self.whatsapp_access_token or self.instagram_access_token or self.chatwoot_configured
+                    or self.outbound_webhook_url)
 
     @property
     def chatwoot_configured(self) -> bool:

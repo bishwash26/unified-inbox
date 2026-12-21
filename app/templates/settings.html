@@ -11,8 +11,19 @@
   {% endif %}
 </section>
 <section class="card">
-  <h2>Connect your channels</h2>
-  <p><b>Chatwoot</b>: in Chatwoot, go to Settings › Integrations › Webhooks, add this URL and tick <i>Message created</i>:</p>
+  <h2>WhatsApp and Instagram</h2>
+  <p>In your Meta app, use this as the webhook callback URL for both WhatsApp and Instagram, with your <code>META_VERIFY_TOKEN</code> as the verify token, and subscribe to <i>messages</i>:</p>
+  <pre>{{ base }}/webhooks/meta/{{ org.ingest_key if user.role == "owner" else "(owner only)" }}</pre>
+  <ul class="small">
+    <li>Receiving: {% if settings.meta_secrets and settings.meta_verify_token %}<span class="ok">ready</span>{% else %}<span class="warn">set META_APP_SECRET and META_VERIFY_TOKEN</span>{% endif %}</li>
+    <li>Replying on WhatsApp: {% if settings.whatsapp_access_token %}<span class="ok">ready</span>{% else %}<span class="warn">set WHATSAPP_ACCESS_TOKEN</span>{% endif %}</li>
+    <li>Replying on Instagram: {% if settings.instagram_access_token %}<span class="ok">ready</span>{% else %}<span class="warn">set INSTAGRAM_ACCESS_TOKEN</span>{% endif %}</li>
+  </ul>
+  <p class="muted small">Replies can only go out within 24 hours of the customer's last message on that channel.</p>
+</section>
+<section class="card">
+  <h2>Other channels</h2>
+  <p><b>Chatwoot</b> (optional): in Chatwoot, go to Settings › Integrations › Webhooks, add this URL and tick <i>Message created</i>:</p>
   <pre>{{ base }}/webhooks/chatwoot/{{ org.ingest_key if user.role == "owner" else "(owner only)" }}</pre>
   <p><b>Any other inbox</b>: POST JSON to <code>{{ base }}/api/v1/messages</code> with header <code>X-Ingest-Key</code>:</p>
   <pre>{"channel": "whatsapp", "handle": "+919812345678", "sender_name": "Priya", "body": "Can I check in early?"}</pre>

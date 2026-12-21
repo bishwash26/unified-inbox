@@ -5,7 +5,7 @@
   {% if pending %}<a class="pill warnpill" href="/review">{{ pending }} possible match{{ "es" if pending != 1 }} to review</a>{% endif %}
 </div>
 {% if sent %}<p class="card small">{{ sent }}</p>{% endif %}
-{% if not can_send %}<p class="warn small">Replies are saved but not sent until Chatwoot (or an outbound webhook) is connected. See <a href="/settings">Settings</a>.</p>{% endif %}
+{% if not can_send %}<p class="warn small">Replies are saved but not sent until WhatsApp or Instagram (or Chatwoot) is connected. See <a href="/settings">Settings</a>.</p>{% endif %}
 
 {% for c in cards %}
 {% set p = c.p %}
