@@ -4,7 +4,7 @@
   <h1>People</h1>
   {% if pending %}<a class="pill warnpill" href="/review">{{ pending }} possible match{{ "es" if pending != 1 }} to review</a>{% endif %}
 </div>
-<form class="filters" method="get">
+<form class="filters" method="get" action="/people">
   <input name="q" value="{{ q }}" placeholder="Search name, phone, email">
   <select name="show">
     <option value="open" {{ "selected" if show == "open" }}>Waiting on staff</option>
@@ -24,7 +24,7 @@
       <td class="muted small">{{ p.last_message_at.strftime("%d %b %H:%M") if p.last_message_at else "" }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="4" class="muted">{% if q %}No one matches that search.{% elif show == "open" %}Nobody is waiting on an answer. <a href="/?show=all">See everyone</a>, or <a href="/import">add messages</a>.{% else %}Nobody here yet. <a href="/import">Import a file or load the sample inbox</a>.{% endif %}</td></tr>
+    <tr><td colspan="4" class="muted">{% if q %}No one matches that search.{% elif show == "open" %}Nobody is waiting on an answer. <a href="/people?show=all">See everyone</a>, or <a href="/import">add messages</a>.{% else %}Nobody here yet. <a href="/import">Import a file or load the sample inbox</a>.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

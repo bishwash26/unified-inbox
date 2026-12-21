@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row">
+  <h1>Inbox</h1>
+  {% if pending %}<a class="pill warnpill" href="/review">{{ pending }} possible match{{ "es" if pending != 1 }} to review</a>{% endif %}
+</div>
+{% if sent %}<p class="card small">{{ sent }}</p>{% endif %}
+{% if not can_send %}<p class="warn small">Replies are saved but not sent until Chatwoot (or an outbound webhook) is connected. See <a href="/settings">Settings</a>.</p>{% endif %}
+
+{% for c in cards %}
+{% set p = c.p %}
+<section class="card person" id="p{{ p.id }}">
+  <div class="row">
+    <h2><a href="/people/{{ p.id }}">{{ p.display_name or "Unknown" }}</a>
+      {% for ch in c.channels %}<span class="chip ch-{{ ch }}">{{ ch }}</span>{% endfor %}</h2>
+    {% if c.urgent %}<span class="chip high">{{ c.urgent }} urgent</span>{% endif %}
+  </div>
+  {% if p.summary %}<p class="muted small">{{ p.summary }}</p>{% endif %}
+  <form method="post" action="/people/{{ p.id }}/reply">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    {% for q in c.questions %}
+    <div class="question">
+      <div class="qhead">
+        {% for m in c.sources[q.id] %}<span class="chip ch-{{ m.channel }}">{{ m.channel }}</span>{% else %}<span class="chip">latest chat</span>{% endfor %}
+        {% if q.priority == "high" %}<span class="chip high">urgent</span>{% endif %}
+      </div>
+      <p class="qtext">{{ q.text }}</p>
+      {% for m in c.sources[q.id][:1] %}<p class="snippet small">“{{ m.body[:220] }}{{ "…" if m.body|length > 220 }}”</p>{% endfor %}
+      <textarea name="answer_{{ q.id }}" rows="2" placeholder="Answer (leave empty to skip)">{{ q.suggested_reply }}</textarea>
+      {% if "[" in q.suggested_reply %}<p class="warn small">Fill in the [bracketed] parts before sending.</p>{% endif %}
+    </div>
+    {% endfor %}
+    <div class="row">
+      <span class="muted small">Each answer goes back on the channel its question came from.</span>
+      <span><button name="send" value="0" class="secondary">Save only</button> <button name="send" value="1">Send replies</button></span>
+    </div>
+  </form>
+</section>
+{% else %}
+<section class="card">
+  <p>Nothing is waiting on an answer.</p>
+  <p class="muted">See <a href="/people?show=all">everyone</a>, or <a href="/import">load the sample inbox</a> to try it.</p>
+</section>
+{% endfor %}
+{% endblock %}

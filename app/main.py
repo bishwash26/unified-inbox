@@ -5,17 +5,16 @@ import hashlib
 import io
 import json
 import logging
-import os
 import secrets
-import threading
 from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import datetime
+from urllib.parse import quote
 from pathlib import Path
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
@@ -48,14 +47,8 @@ app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    s = get_settings()
-    if s.is_desktop:
-        # The desktop app listens on 127.0.0.1 only. Refusing other Host names stops a web page from reaching it
-        # through DNS rebinding.
-        host = request.headers.get("host", "").rsplit(":", 1)[0].strip("[]").lower()
-        if host not in ("127.0.0.1", "localhost"):
-            return PlainTextResponse("Unknown host", status_code=400)
     resp = await call_next(request)
+    s = get_settings()
     connect = "'self'" + (f" {s.supabase_url}" if s.supabase_url else "")
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' https://esm.sh; style-src 'self'; img-src 'self' data:; "
@@ -106,9 +99,8 @@ class TokenIn(BaseModel):
 
 def _set_session(resp, m: Membership):
     s = get_settings()
-    ttl = auth.DESKTOP_SESSION_TTL if s.is_desktop else auth.SESSION_TTL
-    resp.set_cookie(COOKIE, auth.make_session_cookie(m.email, m.org_id, m.role, ttl), max_age=ttl,
-                    httponly=True, secure=s.is_production, samesite="strict" if s.is_desktop else "lax")
+    resp.set_cookie(COOKIE, auth.make_session_cookie(m.email, m.org_id, m.role), max_age=auth.SESSION_TTL,
+                    httponly=True, secure=s.is_production, samesite="lax")
     return resp
 
 
@@ -134,68 +126,6 @@ def dev_login(email: str = Form(...), db: Session = Depends(get_db)):
     return _set_session(RedirectResponse("/", 303), m)
 
 
-# ---------------- desktop app ----------------
-
-@app.get("/desktop/start")
-def desktop_start(token: str = "", db: Session = Depends(get_db)):
-    """The desktop launcher opens the window here with this run's random token. There is no other sign-in."""
-    s = get_settings()
-    if not s.is_desktop:
-        raise HTTPException(404)
-    if not token or not secrets.compare_digest(token, s.desktop_launch_token):
-        return RedirectResponse("/login", 303)
-    m = auth.desktop_membership(db)
-    return _set_session(RedirectResponse("/" if provider.current(s) else "/setup", 303), m)
-
-
-@app.get("/setup", response_class=HTMLResponse)
-def setup_page(request: Request, error: str = "", user: User = Depends(current_user)):
-    if not get_settings().is_desktop:
-        raise HTTPException(404)
-    return render(request, "setup.html", user, error=error, chosen=provider.current(get_settings()))
-
-
-@app.post("/setup")
-def setup_save(request: Request, background: BackgroundTasks, provider_name: str = Form(..., alias="provider"),
-               model: str = Form(""), api_key: str = Form(""), csrf: str = Form(""),
-               user: User = Depends(current_user), db: Session = Depends(get_db)):
-    check_csrf(user, csrf)
-    s = get_settings()
-    if not s.is_desktop:
-        raise HTTPException(404)
-    if user.role != "owner":
-        raise HTTPException(403)
-    existing = provider.current(s)
-    if provider_name not in provider.PROVIDERS:
-        return render(request, "setup.html", user, error="Pick a provider", chosen=existing)
-    key = api_key.strip()
-    if not key and existing and existing.provider == provider_name:
-        key = existing.api_key  # changing only the model: keep the saved key
-    try:
-        provider.check_key(provider_name, model, key)
-        provider.save(s, provider_name, model, key)
-    except provider.ProviderError as e:
-        return render(request, "setup.html", user, error=str(e), chosen=existing, form_provider=provider_name,
-                      form_model=model)
-    # summaries written by the old provider are redone with the new one
-    org = _org(db, user)
-    for p in db.scalars(select(Person).where(Person.org_id == org.id)):
-        p.summary_hash = ""
-    db.commit()
-    background.add_task(run_processing, org.id)
-    has_messages = db.scalar(select(func.count()).select_from(Message).where(Message.org_id == org.id))
-    return RedirectResponse("/" if has_messages else "/import?welcome=1", 303)
-
-
-@app.post("/desktop/quit")
-def desktop_quit(csrf: str = Form(""), user: User = Depends(current_user)):
-    check_csrf(user, csrf)
-    if not get_settings().is_desktop:
-        raise HTTPException(404)
-    threading.Timer(0.5, os._exit, args=(0,)).start()
-    return HTMLResponse("<p style='font-family:system-ui;margin:40px'>Unified Inbox has closed. You can close this tab.</p>")
-
-
 @app.post("/logout")
 def logout(request: Request, csrf: str = Form(""), user: User = Depends(current_user)):
     check_csrf(user, csrf)
@@ -214,7 +144,58 @@ def _org(db: Session, user: User) -> Org:
 
 
 @app.get("/", response_class=HTMLResponse)
-def people_list(request: Request, q: str = "", show: str = "open", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def inbox(request: Request, sent: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Main screen: each customer's open questions from every channel together, answered in one go."""
+    org = _org(db, user)
+    open_qs = db.scalars(select(Question).where(Question.org_id == org.id, Question.status == "open")
+                         .order_by(Question.id)).all()
+    by_person: dict[int, list[Question]] = {}
+    for q in open_qs:
+        by_person.setdefault(q.person_id, []).append(q)
+    persons = {p.id: p for p in db.scalars(select(Person).where(Person.id.in_(by_person)))} if by_person else {}
+    msg_ids = {int(i) for q in open_qs for i in q.source_message_ids}
+    msgs = {m.id: m for m in db.scalars(select(Message).where(Message.org_id == org.id, Message.id.in_(msg_ids)))} if msg_ids else {}
+    rank = {"high": 0, "medium": 1, "low": 2}
+    cards = []
+    for pid, qs in by_person.items():
+        p = persons.get(pid)
+        if p is None:
+            continue
+        qs.sort(key=lambda q: rank.get(q.priority, 1))
+        sources = {q.id: [msgs[int(i)] for i in q.source_message_ids if int(i) in msgs] for q in qs}
+        cards.append({"p": p, "questions": qs, "sources": sources,
+                      "channels": sorted({c.channel for c in p.contacts}),
+                      "urgent": sum(q.priority == "high" for q in qs)})
+    cards.sort(key=lambda c: (-c["urgent"], -(c["p"].last_message_at.timestamp() if c["p"].last_message_at else 0)))
+    pending = db.scalar(select(func.count()).select_from(ReviewItem).where(ReviewItem.org_id == org.id, ReviewItem.status == "pending"))
+    s = get_settings()
+    return render(request, "inbox.html", user, cards=cards, pending=pending, sent=sent,
+                  can_send=s.chatwoot_configured or bool(s.outbound_webhook_url))
+
+
+@app.post("/people/{pid}/reply")
+async def reply_to_person(pid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Answers to several of one person's questions. Each goes back on the channel where it was asked."""
+    form = await request.form()
+    check_csrf(user, form.get("csrf"))
+    p = db.get(Person, pid)
+    if p is None or p.org_id != user.org_id:
+        raise HTTPException(404)
+    answers = {}
+    for q in db.scalars(select(Question).where(Question.person_id == p.id, Question.status == "open")):
+        text = str(form.get(f"answer_{q.id}", "")).strip()
+        if text:
+            answers[q] = text
+    if not answers:
+        return RedirectResponse("/?sent=" + quote("Nothing to send: every answer box was empty"), 303)
+    results = services.send_answers(db, _org(db, user), answers, form.get("send") == "1", user.email)
+    db.commit()
+    summary = "; ".join(f"{k}: {v}" for k, v in results.items()) or f"Saved {len(answers)} answer(s) without sending"
+    return RedirectResponse(f"/?sent={quote(p.display_name + ' · ' + summary)}#p{p.id}", 303)
+
+
+@app.get("/people", response_class=HTMLResponse)
+def people_list(request: Request, q: str = "", show: str = "all", user: User = Depends(current_user), db: Session = Depends(get_db)):
     org = _org(db, user)
     open_counts = dict(db.execute(select(Question.person_id, func.count()).where(Question.org_id == org.id, Question.status == "open")
                                   .group_by(Question.person_id)).all())
@@ -376,11 +357,11 @@ MAX_IMPORT_BYTES = 20 * 1024 * 1024
 
 
 @app.get("/import", response_class=HTMLResponse)
-def import_page(request: Request, done: int = -1, errors: str = "", welcome: int = 0,
+def import_page(request: Request, done: int = -1, errors: str = "",
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     org = _org(db, user)
     count = db.scalar(select(func.count()).select_from(Message).where(Message.org_id == org.id))
-    return render(request, "import.html", user, done=done, errors=errors, welcome=welcome, count=count,
+    return render(request, "import.html", user, done=done, errors=errors, count=count,
                   base=get_settings().public_base_url, org=org)
 
 

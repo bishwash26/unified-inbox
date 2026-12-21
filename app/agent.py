@@ -86,11 +86,16 @@ def _clean(out: AgentOutput, messages: list[AgentMessage]) -> AgentOutput:
     return out
 
 
+# Models that accept the server-side refusal fallback. Claude Haiku 5.5 doesn't: sending it there is an error.
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
+
+
 class ClaudeAgent:
     name = "claude"
 
-    def __init__(self, model: str, client=None, api_key: str | None = None):
+    def __init__(self, model: str, client=None, api_key: str | None = None, effort: str = "low"):
         self.model = model
+        self.effort = effort
         if client is None:
             import anthropic
             client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
@@ -102,21 +107,25 @@ class ClaudeAgent:
 
     def run(self, person_name: str, messages: list[AgentMessage], answered: list[tuple[str, str]]) -> AgentOutput:
         import anthropic
+        request = dict(
+            model=self.model,
+            max_tokens=16000,
+            output_config={"effort": self.effort},
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": build_user_prompt(person_name, messages, answered)}],
+            output_format=AgentOutput,
+        )
         try:
-            resp = self.client.beta.messages.parse(
-                model=self.model,
-                max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",  # if a safety classifier declines, the API retries on a fallback model
-                output_config={"effort": "medium"},
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": build_user_prompt(person_name, messages, answered)}],
-                output_format=AgentOutput,
-            )
+            if self.model in FALLBACK_MODELS:
+                # if a safety classifier declines, the API retries on a fallback model
+                resp = self.client.beta.messages.parse(betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                                                       **request)
+            else:  # e.g. Claude Haiku 5.5, which has no server-side fallback
+                resp = self.client.messages.parse(**request)
         except anthropic.RateLimitError as e:
             raise AgentError("Claude rate limit reached, try again shortly") from e
         except anthropic.AuthenticationError as e:
-            raise AgentError("Anthropic rejected the API key. Check it in Settings") from e
+            raise AgentError("ANTHROPIC_API_KEY was rejected") from e
         except anthropic.APIStatusError as e:
             raise AgentError(f"Claude API error {e.status_code}") from e
         except anthropic.APIConnectionError as e:
@@ -170,27 +179,9 @@ class HeuristicAgent:
         chans = sorted({m.channel for m in messages})
         ins = [m for m in messages if m.direction == "in"]
         summary = (f"{person_name or 'This customer'} sent {len(ins)} message(s) on {', '.join(chans)}. "
-                   f"{len(found)} open request(s) found by simple rules; add an API key in Settings for a real summary.")
+                   f"{len(found)} open request(s) found by simple rules; set ANTHROPIC_API_KEY for an AI summary.")
         qs = sorted(found.values(), key=lambda q: {"high": 0, "medium": 1, "low": 2}[q.priority])[:8]
         return AgentOutput(summary=summary, profile_facts=[], questions=qs)
-
-
-def check_anthropic_key(model: str, api_key: str) -> None:
-    """Free call: look the model up with this key. Raises ProviderError with a message for the person."""
-    import anthropic
-    from .provider import ProviderError
-    try:
-        anthropic.Anthropic(api_key=api_key, max_retries=1, timeout=20).models.retrieve(model)
-    except anthropic.AuthenticationError as e:
-        raise ProviderError("Anthropic didn't accept this API key") from e
-    except anthropic.PermissionDeniedError as e:
-        raise ProviderError("This key can't use that model") from e
-    except anthropic.NotFoundError as e:
-        raise ProviderError(f"Anthropic has no model called {model}") from e
-    except anthropic.APIStatusError as e:
-        raise ProviderError(f"Anthropic answered with error {e.status_code}, try again") from e
-    except anthropic.APIConnectionError as e:
-        raise ProviderError("Couldn't reach Anthropic. Check your internet connection") from e
 
 
 def get_agent(settings, client=None):
@@ -198,12 +189,12 @@ def get_agent(settings, client=None):
     if not settings.agent_enabled:
         return HeuristicAgent()
     if client is not None:
-        return ClaudeAgent(settings.agent_model or "claude-opus-5-5", client)
+        return ClaudeAgent(settings.agent_model or "claude-haiku-5-5", client, effort=settings.agent_effort)
     from .provider import current
     cfg = current(settings)
-    if cfg is None or not cfg.uses_model:
+    if not cfg.uses_model:
         return HeuristicAgent()
     if cfg.provider == "anthropic":
-        return ClaudeAgent(cfg.model, api_key=cfg.api_key)
+        return ClaudeAgent(cfg.model, api_key=cfg.api_key, effort=settings.agent_effort)
     from .agent_openai import OpenAIAgent
     return OpenAIAgent(cfg.model, api_key=cfg.api_key)

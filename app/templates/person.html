@@ -28,7 +28,7 @@
         <textarea name="answer" rows="3" required placeholder="Your answer">{{ q.suggested_reply }}</textarea>
         {% if "[" in q.suggested_reply %}<p class="warn small">Fill in the [bracketed] parts before sending.</p>{% endif %}
         <div class="row">
-          <label class="small"><input type="checkbox" name="send" value="1"> Send to the customer on their latest conversation</label>
+          <label class="small"><input type="checkbox" name="send" value="1"> Send it back on the channel it was asked on</label>
           <button>Save answer</button>
         </div>
       </form>

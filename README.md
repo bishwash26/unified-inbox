@@ -1,52 +1,40 @@
 # Unified Inbox: one customer, every channel
 
-A desktop app for small businesses. It takes messages from WhatsApp, email, phone-call transcripts, web chat and social
-inboxes, works out which ones come from the same person, and has an AI model turn each person's conversation into a short
-summary plus a list of open questions to answer.
+A hosted app for small businesses. It takes messages from WhatsApp, email, phone-call transcripts, web chat and social
+inboxes, works out which ones come from the same person, and puts all of that person's open questions on one screen.
+Staff answer them in one go, and each answer goes back on the channel where its question was asked.
 
-- **Download and run:** no account, no server, no sign-in. Data stays on your computer in a local SQLite database.
-- **Bring your own model:** the first screen asks for a provider (Anthropic or OpenAI) and your API key. The key is checked
-  with one free call, then kept in the operating system's keychain. With no key, simple rules still find the questions.
 - **Identity resolution** links a customer's channels into one profile, with the evidence for every link.
-- **Review queue** asks "same person?" when the evidence is in between. Answers link or separate profiles, and are kept as labelled data.
-- **AI summaries** read everything a person sent and write a summary, stated facts, and open questions, each tied to the messages it came from, with a draft reply.
-- **Getting messages in:** a built-in sample inbox, file import (CSV, JSON or JSON Lines), or a local JSON API for other tools.
+- **One screen per customer:** "Can I have early check-in?" on WhatsApp and "Can I get a free spa?" on Instagram show up
+  together, each tagged with its channel, with a drafted answer.
+- **One reply step:** press Send replies and the WhatsApp question is answered on WhatsApp, the Instagram one on Instagram.
+  Answers to questions from the same conversation go out as one message.
+- **Review queue** asks staff "same person?" when the evidence is in between.
+- **Cheap AI:** the default model is Claude Haiku 5.5 at low effort, called once per customer whose messages changed.
+  Answering and sending make no model calls. With no API key, simple rules find the questions for free.
+- **Works with Chatwoot** (webhooks in, its API to reply) and with **any other inbox** through a small JSON API.
 
-## Download
+## Answering customers
 
-Get the file for your computer from the [Releases page](../../releases), unzip it and open it.
+The Inbox (the home page) lists everyone waiting on an answer, most urgent first. Each card shows the customer's linked
+channels, a short summary and every open question, with the message it came from and a drafted answer. Edit the answers
+(leave one empty to skip it) and press **Send replies**:
 
-- **macOS (Apple silicon):** `UnifiedInbox-macOS.zip` contains `Unified Inbox.app`. The app isn't signed by Apple, so the first
-  time, right-click it, choose Open, then Open again (or allow it under System Settings › Privacy & Security).
-- **Windows:** `UnifiedInbox-Windows.zip` contains `UnifiedInbox.exe`. It isn't signed, so SmartScreen may warn; choose
-  More info › Run anyway.
-- **Linux:** `UnifiedInbox-Linux.tar.gz` contains `unified-inbox`. Run it from a terminal; it opens in your browser.
+1. Each question is matched to the conversation(s) it was asked in (`app/services.py`, `send_answers`).
+2. Answers bound for the same conversation are joined into one message.
+3. Each message is posted to its Chatwoot conversation, so the customer gets a WhatsApp reply on WhatsApp and an
+   Instagram reply on Instagram. If a question was asked on two channels, it's answered on both.
 
-On first run, pick a provider and paste an API key ([Claude Console](https://platform.claude.com/settings/keys) or
-[OpenAI](https://platform.openai.com/api-keys)), then load the sample inbox or import your own messages.
-Calls go from your computer straight to the provider and are billed to your key: one call per person whose messages changed.
+**Save only** records the answers without sending. If a reply can't be sent (Chatwoot not connected, or an error), its
+question stays in the Inbox with your answer filled in, ready to send again.
 
-Your data lives in the app-data folder (`~/Library/Application Support/Unified Inbox` on macOS,
-`%APPDATA%\Unified Inbox` on Windows, `~/.local/share/Unified Inbox` on Linux). Delete that folder to start over.
+## Cost of the AI model
 
-### How the desktop app works
-
-`desktop/launch.py` starts the same FastAPI app on `127.0.0.1` (port 8765, or a free one) and opens it in a native window
-with [pywebview](https://pywebview.flowrl.com/) (WebKit on macOS, Edge WebView2 on Windows). Where no native window is
-available, it opens your browser and runs until you press Quit. Each run makes a random launch token and session secret,
-so only the window the launcher opened is signed in; other host names are refused to block DNS-rebinding pages.
-The provider and model are in `settings.json` in the data folder; the key is in the keychain through
-[keyring](https://pypi.org/project/keyring/), with a file readable only by you as the fallback when no keychain exists.
-
-### Getting messages in
-
-- **Sample inbox:** Import › Load the sample inbox. Twelve made-up messages (phone numbers from ranges reserved for fiction).
-- **File import:** CSV, JSON or JSON Lines with `channel`, `handle` and `body`, plus optional `sender_name`, `sent_at`,
-  `external_id`, `direction`. Re-importing the same messages doesn't duplicate them.
-- **Local API:** while the app is open, `POST http://127.0.0.1:8765/api/v1/messages` with header `X-Ingest-Key` (shown on the Import page).
-
-Webhooks from online services (Chatwoot, WhatsApp Business) can't reach an app on a laptop. For those, export and import
-a file, or run the server version below, which keeps the Chatwoot webhook.
+Claude Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million output tokens (prompts under 100K tokens).
+One call reads a customer's recent messages (about 1,000-3,000 tokens) and writes a summary, questions and drafted
+answers (about 500-1,000 tokens, including thinking at low effort). That's roughly $0.0003-0.0008 per call. A call runs
+when a customer's messages change, so 1,000 incoming messages cost about **$0.30-0.80**, and less when messages arrive in
+batches. Set `AGENT_PROVIDER=none` (or no key) for zero cost with rule-based questions and no drafted answers.
 
 ## How identity resolution works
 
@@ -97,34 +85,51 @@ python -m eval.run_eval eval/data/test.jsonl
 python -m eval.agent_examples eval/data/demo.jsonl eval/agent_examples.md   # uses Claude if ANTHROPIC_API_KEY is set
 ```
 
-## Build it yourself
+## Run it locally
 
 ```
-python -m pip install -r requirements-desktop.txt pyinstaller pytest
-python -m pytest
-python desktop/launch.py              # runs the app from source (add --browser to skip the native window)
-pyinstaller --noconfirm desktop/unified-inbox.spec   # builds dist/ for this computer
+python -m pip install -r requirements-dev.txt
+cp .env.example .env            # defaults: SQLite, dev sign-in (email only), no model
+set -a; . ./.env; set +a
+uvicorn app.main:app --reload
 ```
 
-Publishing a GitHub Release (Releases › Draft a new release, with a tag like `v0.1.0`) runs
-`.github/workflows/desktop.yml`, which tests and builds on macOS, Windows and Linux and attaches the three downloads
-to that release about ten minutes later. Run the workflow by hand to build without releasing.
-PyInstaller can't cross-compile, so each download is built on its own operating system.
+Open http://localhost:8000, sign in with any email (the first one becomes the owner), then Import › Load the sample inbox.
+`python -m pytest` runs the tests.
 
-## Server version (optional)
+## Deploy (Render + Supabase, free tiers)
 
-The same code still runs as a hosted, multi-user server with Supabase sign-in, for teams or for webhooks:
-`AUTH_MODE=supabase`, a Postgres `DATABASE_URL`, and `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (plus `AGENT_PROVIDER` and
-`AGENT_MODEL` if you want to choose). See `.env.example`, `render.yaml` and the `Dockerfile`.
-For local development of the server, `AUTH_MODE=dev` gives an email-only sign-in.
+1. **Supabase:** create a project. Copy the project URL and the publishable (anon) key from Project settings › API keys,
+   and the *Session pooler* connection string from Connect. Under Authentication › URL Configuration, set the Site URL to
+   your app's URL and add `https://<your-app>/login` to Redirect URLs.
+2. **Render:** New › Blueprint, point it at this repository (`render.yaml`), and fill in the values marked `sync: false`.
+3. **Claude:** create an API key in the Claude Console and set `ANTHROPIC_API_KEY`. Leave `AGENT_MODEL` empty for Claude
+   Haiku 5.5. Without a key, questions are found by simple rules.
+4. Open the app and sign in. **The first person to sign in becomes the owner**, so do this before sharing the URL.
+5. **Chatwoot:** connect it as below and set `CHATWOOT_BASE_URL`, `CHATWOOT_ACCOUNT_ID` and `CHATWOOT_API_TOKEN` so
+   replies can be sent.
 
-**Chatwoot:** Settings › Integrations › Webhooks, URL `https://<your-app>/webhooks/chatwoot/<ingest key>`, event *Message created*.
+## Getting messages in
+
+**Chatwoot** (WhatsApp, email, Instagram, Facebook, web chat and more): Settings › Integrations › Webhooks, URL `https://<your-app>/webhooks/chatwoot/<ingest key>`, event *Message created*.
 Put the webhook's secret in `CHATWOOT_WEBHOOK_SECRET` to check signatures. The `message_created` payload isn't documented
 in Chatwoot's API reference, so `app/chatwoot.py` reads it defensively; check it against a real delivery.
 
+**Any other inbox:** `POST /api/v1/messages` with header `X-Ingest-Key`, one message or a list of up to 500:
+
+```json
+{"channel": "whatsapp", "handle": "+919812345678", "sender_name": "Priya", "body": "Can I check in early?",
+ "external_id": "wamid.123", "sent_at": "2026-12-21T10:00:00Z", "conversation_ref": "wa-123"}
+```
+
+Replies for these go to `OUTBOUND_WEBHOOK_URL` as JSON with the channel, handle and conversation to answer in.
+**Files:** Import accepts CSV, JSON or JSON Lines, and has a made-up sample inbox to try.
+
 ## What's next
 
-- Sign the macOS and Windows builds so they open without a security warning (needs an Apple Developer account and a code-signing certificate).
-- Pull messages from Chatwoot or Gmail on a timer, so the desktop app can follow live inboxes without webhooks.
+- Move per-org Chatwoot credentials from env vars into the database (encrypted) for multi-tenant selling.
+- Debounce re-resolution and run it in a worker with a Postgres advisory lock once volume grows.
 - Learn the fuzzy weights from the review answers (or plug in Splink) instead of hand-set weights.
 - Alembic migrations (tables are created at start-up for now).
+
+A downloadable desktop version (bring your own API key, no sign-in) is on the `desktop-app` branch.

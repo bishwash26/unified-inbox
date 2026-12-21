@@ -4,5 +4,3 @@ __pycache__/
 .pytest_cache/
 eval/data/*.jsonl
 eval/agent_examples.md
-build/
-dist/

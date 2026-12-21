@@ -108,20 +108,6 @@ def membership_for(db: Session, email: str, sub: str | None = None) -> Membershi
     return m
 
 
-DESKTOP_EMAIL = "you@this-computer"
-DESKTOP_SESSION_TTL = 30 * 24 * 3600  # the cookie only lives as long as this run's random session secret
-
-
-def desktop_membership(db: Session) -> Membership:
-    """The desktop app has one local user, the owner. No sign-in: whoever runs the app owns its data."""
-    m = membership_for(db, DESKTOP_EMAIL)
-    if m is None:  # a database copied from a server: act as its first owner
-        m = db.scalar(select(Membership).where(Membership.role == "owner").order_by(Membership.id).limit(1))
-    if m is None:
-        raise HTTPException(500, "This database has no owner")
-    return m
-
-
 def current_user(request: Request) -> User:
     user = read_session_cookie(request.cookies.get(COOKIE))
     if user is None:

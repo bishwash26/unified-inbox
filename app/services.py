@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import secrets
 import threading
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -270,44 +271,98 @@ def process_org(db: Session, org: Org, client=None) -> dict:
 
 # ---------------- replies ----------------
 
+def _reply_targets(db: Session, q: Question) -> list[Message]:
+    """The conversations a question was asked in: the latest inbound message of each one it came from.
+    Asked on WhatsApp and Instagram, it's answered on both. Falls back to the person's latest conversation."""
+    msgs = []
+    if q.source_message_ids:
+        msgs = db.scalars(select(Message).where(Message.org_id == q.org_id, Message.direction == "in",
+                                                Message.id.in_([int(i) for i in q.source_message_ids]))
+                          .order_by(Message.sent_at.desc())).all()
+    if not msgs:
+        last = db.scalar(select(Message).join(Contact).where(Contact.person_id == q.person_id, Message.direction == "in")
+                         .order_by(Message.sent_at.desc()).limit(1))
+        msgs = [last] if last else []
+    seen, out = set(), []
+    for m in msgs:
+        key = m.conversation_ref or f"{m.channel}|{m.contact_id}"
+        if key not in seen:
+            seen.add(key)
+            out.append(m)
+    return out
+
+
+def _deliver(db: Session, org: Org, target: Message, text: str, user_email: str,
+             transport: httpx.BaseTransport | None) -> str:
+    """Send one message into the conversation `target` belongs to. Returns a short status."""
+    s = get_settings()
+    if target.conversation_ref.startswith("chatwoot:") and s.chatwoot_configured:
+        conv_id = int(target.conversation_ref.split(":", 1)[1])
+        try:
+            ChatwootClient(s.chatwoot_base_url, s.chatwoot_account_id, s.chatwoot_api_token, transport).send_reply(conv_id, text)
+            status = f"sent on {target.channel}"
+        except httpx.HTTPError as e:
+            return f"not sent on {target.channel}: Chatwoot error ({type(e).__name__})"
+    elif s.outbound_webhook_url:
+        try:
+            r = httpx.post(s.outbound_webhook_url, timeout=10, transport=transport, json={
+                "channel": target.channel, "handle": target.contact.handle,
+                "conversation_ref": target.conversation_ref, "text": text})
+            r.raise_for_status()
+            status = f"sent on {target.channel} (webhook)"
+        except httpx.HTTPError as e:
+            return f"not sent on {target.channel}: outbound webhook error ({type(e).__name__})"
+    else:
+        return f"not sent on {target.channel}: connect Chatwoot or an outbound webhook"
+    db.add(Message(org_id=org.id, contact_id=target.contact_id, external_id=f"reply:{secrets.token_hex(8)}",
+                   channel=target.channel, direction="out", conversation_ref=target.conversation_ref,
+                   sender_name=user_email, body=text, sent_at=now()))
+    return status
+
+
+def send_answers(db: Session, org: Org, answers: dict[Question, str], send: bool, user_email: str,
+                 transport: httpx.BaseTransport | None = None) -> dict[str, str]:
+    """Record staff's answers to one person's questions and, if `send`, reply on each channel separately.
+
+    Answers to questions asked in the same conversation go out together as one message, so a customer who
+    asked two things on WhatsApp gets one WhatsApp reply, and their Instagram question is answered on Instagram.
+    Returns {channel conversation label: status}.
+    """
+    groups: dict[str, tuple[Message, list[Question]]] = {}
+    for q, text in answers.items():
+        q.answer, q.status, q.answered_by, q.answered_at = text.strip(), "answered", user_email, now()
+        q.delivery = "recorded only"
+        if not send:
+            continue
+        targets = _reply_targets(db, q)
+        if not targets:
+            q.delivery = "not sent: no message from the customer to reply to"
+        for t in targets:
+            key = t.conversation_ref or f"{t.channel}|{t.contact_id}"
+            groups.setdefault(key, (t, []))[1].append(q)
+    results: dict[str, str] = {}
+    per_question: dict[int, list[str]] = {}
+    for key, (target, qs) in groups.items():
+        body = "\n\n".join(q.answer for q in qs)
+        status = _deliver(db, org, target, body, user_email, transport)
+        results[f"{target.channel} {target.contact.handle}"] = status
+        for q in qs:
+            per_question.setdefault(q.id, []).append(status)
+    for q in answers:
+        if q.id in per_question:
+            q.delivery = "; ".join(per_question[q.id])
+            if not any(st.startswith("sent") for st in per_question[q.id]):
+                # nothing reached the customer: keep it open, with the answer ready to send again
+                q.status, q.suggested_reply = "open", q.answer
+    db.flush()
+    return results
+
+
 def answer_question(db: Session, org: Org, q: Question, answer: str, send: bool, user_email: str,
                     transport: httpx.BaseTransport | None = None) -> str:
-    """Record staff's answer. If `send`, deliver it on the customer's latest conversation. Returns where it went."""
-    s = get_settings()
-    q.answer = answer.strip()
-    q.status = "answered"
-    q.answered_by = user_email
-    q.answered_at = now()
-    delivery = "recorded only"
-    if send:
-        last_in = db.scalar(select(Message).join(Contact).where(Contact.person_id == q.person_id, Message.direction == "in")
-                            .order_by(Message.sent_at.desc()).limit(1))
-        if last_in is None:
-            delivery = "not sent: no inbound message to reply to"
-        elif last_in.conversation_ref.startswith("chatwoot:") and s.chatwoot_configured:
-            conv_id = int(last_in.conversation_ref.split(":", 1)[1])
-            try:
-                ChatwootClient(s.chatwoot_base_url, s.chatwoot_account_id, s.chatwoot_api_token, transport).send_reply(conv_id, q.answer)
-                delivery = f"sent via Chatwoot ({last_in.channel})"
-            except httpx.HTTPError as e:
-                delivery = f"not sent: Chatwoot error ({type(e).__name__})"
-        elif s.outbound_webhook_url:
-            try:
-                httpx.post(s.outbound_webhook_url, timeout=10, transport=transport, json={
-                    "channel": last_in.channel, "handle": last_in.contact.handle,
-                    "conversation_ref": last_in.conversation_ref, "text": q.answer, "question_id": q.id})
-                delivery = f"sent to outbound webhook ({last_in.channel})"
-            except httpx.HTTPError as e:
-                delivery = f"not sent: outbound webhook error ({type(e).__name__})"
-        else:
-            delivery = "not sent: no Chatwoot or outbound webhook configured"
-        if delivery.startswith("sent"):
-            db.add(Message(org_id=org.id, contact_id=last_in.contact_id, external_id=f"reply:{q.id}:{int(now().timestamp())}",
-                           channel=last_in.channel, direction="out", conversation_ref=last_in.conversation_ref,
-                           sender_name=user_email, body=q.answer, sent_at=now()))
-    q.delivery = delivery
-    db.flush()
-    return delivery
+    """Answer one question. If `send`, reply in the conversation(s) where it was asked. Returns where it went."""
+    send_answers(db, org, {q: answer}, send, user_email, transport)
+    return q.delivery
 
 
 def sync_chatwoot_merges(db: Session, org: Org, transport: httpx.BaseTransport | None = None) -> int:

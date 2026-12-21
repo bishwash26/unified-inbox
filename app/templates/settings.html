@@ -4,19 +4,12 @@
 <section class="card">
   <h2>AI model</h2>
   {% set pc = provider_cfg %}
-  {% if pc and pc.uses_model %}
-    <p>Summaries use <b>{{ pc.model }}</b> from {{ pc.label }}.
-    {% if pc.key_storage == "keychain" %}Your API key is in this computer's keychain.
-    {% elif pc.key_storage == "file" %}<span class="warn">No keychain was available, so your API key is in a file only your user account can read, in the app's data folder.</span>
-    {% elif pc.key_storage == "env" %}The API key comes from the server's environment.{% endif %}</p>
-  {% elif pc and pc.provider != "none" %}
-    <p class="warn">The saved API key couldn't be read from the keychain. Enter it again.</p>
+  {% if pc.uses_model %}
+    <p>Summaries and draft replies use <b>{{ pc.model }}</b> ({{ pc.label }}). One call per customer whose messages changed; answering and sending use no model calls.</p>
   {% else %}
-    <p>No AI model: summaries and questions come from simple rules.</p>
+    <p>No API key set, so questions are found with simple rules (free). Set <code>ANTHROPIC_API_KEY</code> to use {{ providers.anthropic.default_model }}, the cheapest Claude model.</p>
   {% endif %}
-  {% if settings.is_desktop %}<p><a href="/setup">Change model or API key</a></p>{% endif %}
 </section>
-{% if not settings.is_desktop %}
 <section class="card">
   <h2>Connect your channels</h2>
   <p><b>Chatwoot</b>: in Chatwoot, go to Settings › Integrations › Webhooks, add this URL and tick <i>Message created</i>:</p>
@@ -40,12 +33,4 @@
   <p class="muted small">They sign in with this email. Nothing is emailed from here.</p>
   {% endif %}
 </section>
-{% else %}
-<section class="card">
-  <h2>Your data</h2>
-  <p>Messages and summaries are stored on this computer, in <code>{{ settings.data_dir }}</code>. Nothing is sent anywhere except the messages the AI model reads.</p>
-  <p class="muted small">Ingest key for the local API (see <a href="/import">Import</a>): <code>{{ org.ingest_key }}</code></p>
-  <form method="post" action="/settings/rotate-key"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="secondary">Replace ingest key</button></form>
-</section>
-{% endif %}
 {% endblock %}

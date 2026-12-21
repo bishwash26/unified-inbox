@@ -36,7 +36,7 @@ class OpenAIAgent:
         except openai.RateLimitError as e:
             raise AgentError("OpenAI rate limit reached, try again shortly") from e
         except openai.AuthenticationError as e:
-            raise AgentError("OpenAI rejected the API key. Check it in Settings") from e
+            raise AgentError("OPENAI_API_KEY was rejected") from e
         except openai.APIStatusError as e:
             raise AgentError(f"OpenAI API error {e.status_code}") from e
         except openai.APIConnectionError as e:
@@ -47,21 +47,3 @@ class OpenAIAgent:
         if parsed is None:
             raise AgentError("OpenAI declined to summarise this conversation or didn't match the schema")
         return _clean(parsed, messages)
-
-
-def check_openai_key(model: str, api_key: str) -> None:
-    """Free call: look the model up with this key. Raises ProviderError with a message for the person."""
-    import openai
-    from .provider import ProviderError
-    try:
-        openai.OpenAI(api_key=api_key, max_retries=1, timeout=20).models.retrieve(model)
-    except openai.AuthenticationError as e:
-        raise ProviderError("OpenAI didn't accept this API key") from e
-    except openai.PermissionDeniedError as e:
-        raise ProviderError("This key can't use that model") from e
-    except openai.NotFoundError as e:
-        raise ProviderError(f"OpenAI has no model called {model}, or this key can't see it") from e
-    except openai.APIStatusError as e:
-        raise ProviderError(f"OpenAI answered with error {e.status_code}, try again") from e
-    except openai.APIConnectionError as e:
-        raise ProviderError("Couldn't reach OpenAI. Check your internet connection") from e

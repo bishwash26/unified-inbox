@@ -11,24 +11,17 @@
 <header class="top">
   <a class="brand" href="/">Unified Inbox</a>
   <nav>
-    <a href="/">People</a>
+    <a href="/">Inbox</a>
+    <a href="/people">People</a>
     <a href="/review">Review queue</a>
     <a href="/import">Import</a>
     <a href="/settings">Settings</a>
   </nav>
-  {% if settings.is_desktop %}
-  <form method="post" action="/desktop/quit" class="inline">
-    <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <span class="muted small">{% if provider_cfg and provider_cfg.uses_model %}{{ provider_cfg.model }}{% else %}simple rules{% endif %}</span>
-    <button class="link">Quit</button>
-  </form>
-  {% else %}
   <form method="post" action="/logout" class="inline">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
     <span class="muted">{{ user.email }}</span>
     <button class="link">Sign out</button>
   </form>
-  {% endif %}
 </header>
 {% endif %}
 <main>{% block content %}{% endblock %}</main>

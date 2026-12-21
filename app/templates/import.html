@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Import · Unified Inbox{% endblock %}
 {% block content %}
-<h1>{% if welcome %}Add your first messages{% else %}Import messages{% endif %}</h1>
+<h1>Import messages</h1>
 {% if done >= 0 %}
   <p class="card {{ 'ok' if done else 'warn' }}">{{ done }} new message{{ "s" if done != 1 }} imported.{% if done %} Linking people and writing summaries now; this can take a minute.{% endif %}
   {% if errors %}<br><span class="error small">Skipped: {{ errors }}</span>{% endif %}</p>
@@ -34,12 +34,11 @@
   </section>
 </div>
 <section class="card">
-  <h2>Send messages from another tool</h2>
-  <p>Programs on this computer can post messages while the app is open:</p>
+  <h2>Live channels</h2>
+  <p>Connect Chatwoot in <a href="/settings">Settings</a> for WhatsApp, email, Instagram and the rest. Any other tool can post messages to the API:</p>
   <pre>POST {{ base }}/api/v1/messages
 X-Ingest-Key: {{ org.ingest_key if user.role == "owner" else "(owner only)" }}
 {"channel": "whatsapp", "handle": "+61491570110", "sender_name": "Priya", "body": "Can I check in early?"}</pre>
-  {% if settings.is_desktop %}<p class="muted small">Webhooks from online services such as Chatwoot can't reach an app on your computer. Export from them and import the file here instead.</p>{% endif %}
 </section>
 <p class="muted">{{ count }} message{{ "s" if count != 1 }} stored so far. <a href="/">Go to people</a></p>
 {% endblock %}
