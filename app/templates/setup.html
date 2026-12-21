@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Choose a model · Unified Inbox{% endblock %}
+{% block content %}
+{% set sel = form_provider or (chosen.provider if chosen else "anthropic") %}
+<section class="card narrow wide">
+  <h1>{% if chosen %}Change the AI model{% else %}Welcome to Unified Inbox{% endif %}</h1>
+  <p>Pick the AI provider that reads your customers' messages and writes the summaries, then paste your own API key.
+     Calls go straight from this computer to the provider and are billed to your key.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/setup" id="setup">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <fieldset class="choices">
+      {% for key, p in providers.items() %}
+      <label class="choice"><input type="radio" name="provider" value="{{ key }}" {{ "checked" if sel == key }}
+             data-model="{{ p.default_model }}" data-hint="{{ p.key_hint }}"> {{ p.label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div id="keyfields">
+      <label>Model
+        <input name="model" id="model" value="{{ form_model or (chosen.model if chosen and chosen.provider == sel else providers[sel].default_model) }}" autocomplete="off" spellcheck="false">
+      </label>
+      <label>API key
+        <input type="password" name="api_key" id="api_key" autocomplete="off" spellcheck="false"
+               placeholder="{% if chosen and chosen.api_key %}Leave empty to keep the saved key{% else %}{{ providers[sel].key_hint }}{% endif %}">
+      </label>
+      <p class="muted small">Get a key from the <a href="{{ providers.anthropic.key_url }}" target="_blank" rel="noopener">Claude Console</a>
+        or the <a href="{{ providers.openai.key_url }}" target="_blank" rel="noopener">OpenAI dashboard</a>.
+        The key is checked once with a free call, then kept in your computer's keychain, never in the app's files.</p>
+    </div>
+    <p class="muted small" id="nokey">Without a model, the app still links customers across channels and finds questions with simple rules. You can add a key later in Settings.</p>
+    <button>{% if chosen %}Save{% else %}Continue{% endif %}</button>
+  </form>
+</section>
+<script src="/static/setup.js"></script>
+{% endblock %}

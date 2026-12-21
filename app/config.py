@@ -19,8 +19,11 @@ class Settings:
     session_secret: str = field(default_factory=lambda: os.getenv("SESSION_SECRET", "dev-insecure-secret-change-me"))
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "http://localhost:8000"))
 
-    # Auth: "supabase" in production, "dev" for local work (email-only login, refused when APP_ENV=production)
+    # Auth: "desktop" for the downloadable app (no sign-in: the launcher opens the window with a one-run token),
+    # "supabase" for a hosted server, "dev" for local work (email-only login, refused when APP_ENV=production)
     auth_mode: str = field(default_factory=lambda: os.getenv("AUTH_MODE", "dev"))
+    desktop_launch_token: str = field(default_factory=lambda: os.getenv("DESKTOP_LAUNCH_TOKEN", ""))
+    data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "."))
     supabase_url: str = field(default_factory=lambda: os.getenv("SUPABASE_URL", "").rstrip("/"))
     supabase_anon_key: str = field(default_factory=lambda: os.getenv("SUPABASE_ANON_KEY", ""))
     supabase_jwt_secret: str = field(default_factory=lambda: os.getenv("SUPABASE_JWT_SECRET", ""))
@@ -31,9 +34,12 @@ class Settings:
     review_threshold: float = field(default_factory=lambda: float(os.getenv("REVIEW_THRESHOLD", "0.5")))
     booking_ref_pattern: str = field(default_factory=lambda: os.getenv("BOOKING_REF_PATTERN", ""))
 
-    # AI agent
+    # AI agent. The desktop app keeps the provider, model and key it was given on its first screen
+    # (see app/provider.py). A hosted server reads them from these variables instead.
+    agent_provider: str = field(default_factory=lambda: os.getenv("AGENT_PROVIDER", ""))  # anthropic | openai | ""
     anthropic_api_key_set: bool = field(default_factory=lambda: bool(os.getenv("ANTHROPIC_API_KEY")))
-    agent_model: str = field(default_factory=lambda: os.getenv("AGENT_MODEL", "claude-opus-5-5"))
+    openai_api_key_set: bool = field(default_factory=lambda: bool(os.getenv("OPENAI_API_KEY")))
+    agent_model: str = field(default_factory=lambda: os.getenv("AGENT_MODEL", ""))
     agent_enabled: bool = field(default_factory=lambda: _bool("AGENT_ENABLED", True))
 
     # Chatwoot (optional)
@@ -51,10 +57,16 @@ class Settings:
         return self.app_env.lower() == "production"
 
     @property
+    def is_desktop(self) -> bool:
+        return self.auth_mode == "desktop"
+
+    @property
     def chatwoot_configured(self) -> bool:
         return bool(self.chatwoot_base_url and self.chatwoot_account_id and self.chatwoot_api_token)
 
     def validate(self) -> None:
+        if self.is_desktop and len(self.desktop_launch_token) < 32:
+            raise RuntimeError("AUTH_MODE=desktop needs DESKTOP_LAUNCH_TOKEN (the desktop launcher sets it)")
         if self.is_production:
             if self.auth_mode != "supabase":
                 raise RuntimeError("AUTH_MODE must be 'supabase' when APP_ENV=production")

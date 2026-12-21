@@ -1,8 +1,8 @@
 """The AI agent: reads everything one person sent across channels and returns a short summary plus
 open questions for staff, each tied to the messages it came from.
 
-With ANTHROPIC_API_KEY set it calls Claude with a structured-output schema. Without a key it falls back
-to a simple rule-based extractor so the app still works in local development and tests.
+It calls the model the person picked (Claude here, OpenAI models in agent_openai.py) with a structured-output
+schema. Without a key it falls back to a simple rule-based extractor, so the app still works offline and in tests.
 """
 from __future__ import annotations
 
@@ -89,11 +89,11 @@ def _clean(out: AgentOutput, messages: list[AgentMessage]) -> AgentOutput:
 class ClaudeAgent:
     name = "claude"
 
-    def __init__(self, model: str, client=None):
+    def __init__(self, model: str, client=None, api_key: str | None = None):
         self.model = model
         if client is None:
             import anthropic
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
         self.client = client
 
     @property
@@ -116,7 +116,7 @@ class ClaudeAgent:
         except anthropic.RateLimitError as e:
             raise AgentError("Claude rate limit reached, try again shortly") from e
         except anthropic.AuthenticationError as e:
-            raise AgentError("ANTHROPIC_API_KEY was rejected") from e
+            raise AgentError("Anthropic rejected the API key. Check it in Settings") from e
         except anthropic.APIStatusError as e:
             raise AgentError(f"Claude API error {e.status_code}") from e
         except anthropic.APIConnectionError as e:
@@ -170,12 +170,40 @@ class HeuristicAgent:
         chans = sorted({m.channel for m in messages})
         ins = [m for m in messages if m.direction == "in"]
         summary = (f"{person_name or 'This customer'} sent {len(ins)} message(s) on {', '.join(chans)}. "
-                   f"{len(found)} open request(s) found by simple rules; set ANTHROPIC_API_KEY for a real summary.")
+                   f"{len(found)} open request(s) found by simple rules; add an API key in Settings for a real summary.")
         qs = sorted(found.values(), key=lambda q: {"high": 0, "medium": 1, "low": 2}[q.priority])[:8]
         return AgentOutput(summary=summary, profile_facts=[], questions=qs)
 
 
+def check_anthropic_key(model: str, api_key: str) -> None:
+    """Free call: look the model up with this key. Raises ProviderError with a message for the person."""
+    import anthropic
+    from .provider import ProviderError
+    try:
+        anthropic.Anthropic(api_key=api_key, max_retries=1, timeout=20).models.retrieve(model)
+    except anthropic.AuthenticationError as e:
+        raise ProviderError("Anthropic didn't accept this API key") from e
+    except anthropic.PermissionDeniedError as e:
+        raise ProviderError("This key can't use that model") from e
+    except anthropic.NotFoundError as e:
+        raise ProviderError(f"Anthropic has no model called {model}") from e
+    except anthropic.APIStatusError as e:
+        raise ProviderError(f"Anthropic answered with error {e.status_code}, try again") from e
+    except anthropic.APIConnectionError as e:
+        raise ProviderError("Couldn't reach Anthropic. Check your internet connection") from e
+
+
 def get_agent(settings, client=None):
-    if settings.agent_enabled and (settings.anthropic_api_key_set or client is not None):
-        return ClaudeAgent(settings.agent_model, client)
-    return HeuristicAgent()
+    """The agent for the provider in use. `client` (a fake Anthropic client) is for tests."""
+    if not settings.agent_enabled:
+        return HeuristicAgent()
+    if client is not None:
+        return ClaudeAgent(settings.agent_model or "claude-opus-5-5", client)
+    from .provider import current
+    cfg = current(settings)
+    if cfg is None or not cfg.uses_model:
+        return HeuristicAgent()
+    if cfg.provider == "anthropic":
+        return ClaudeAgent(cfg.model, api_key=cfg.api_key)
+    from .agent_openai import OpenAIAgent
+    return OpenAIAgent(cfg.model, api_key=cfg.api_key)

@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import logging
+import os
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -24,7 +28,8 @@ from .chatwoot import InboundMessage, parse_message_created, verify_signature
 from .config import get_settings
 from .db import SessionLocal, init_db
 from .models import Contact, Membership, MergeEvent, Message, Org, Person, Question, ReviewItem
-from . import services
+from . import provider, services
+from .sample_data import sample_rows
 
 log = logging.getLogger("inbox")
 BASE = Path(__file__).parent
@@ -43,8 +48,14 @@ app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    resp = await call_next(request)
     s = get_settings()
+    if s.is_desktop:
+        # The desktop app listens on 127.0.0.1 only. Refusing other Host names stops a web page from reaching it
+        # through DNS rebinding.
+        host = request.headers.get("host", "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in ("127.0.0.1", "localhost"):
+            return PlainTextResponse("Unknown host", status_code=400)
+    resp = await call_next(request)
     connect = "'self'" + (f" {s.supabase_url}" if s.supabase_url else "")
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' https://esm.sh; style-src 'self'; img-src 'self' data:; "
@@ -63,7 +74,9 @@ def get_db():
 
 
 def render(request: Request, name: str, user: User | None = None, **ctx):
-    return templates.TemplateResponse(request, name, {"user": user, "settings": get_settings(), **ctx})
+    s = get_settings()
+    return templates.TemplateResponse(request, name, {"user": user, "settings": s, "provider_cfg": provider.current(s),
+                                                      "providers": provider.PROVIDERS, **ctx})
 
 
 def run_processing(org_id: int) -> None:
@@ -93,8 +106,9 @@ class TokenIn(BaseModel):
 
 def _set_session(resp, m: Membership):
     s = get_settings()
-    resp.set_cookie(COOKIE, auth.make_session_cookie(m.email, m.org_id, m.role), max_age=auth.SESSION_TTL,
-                    httponly=True, secure=s.is_production, samesite="lax")
+    ttl = auth.DESKTOP_SESSION_TTL if s.is_desktop else auth.SESSION_TTL
+    resp.set_cookie(COOKIE, auth.make_session_cookie(m.email, m.org_id, m.role, ttl), max_age=ttl,
+                    httponly=True, secure=s.is_production, samesite="strict" if s.is_desktop else "lax")
     return resp
 
 
@@ -118,6 +132,68 @@ def dev_login(email: str = Form(...), db: Session = Depends(get_db)):
     if m is None:
         return RedirectResponse("/login?error=not-invited", 303)
     return _set_session(RedirectResponse("/", 303), m)
+
+
+# ---------------- desktop app ----------------
+
+@app.get("/desktop/start")
+def desktop_start(token: str = "", db: Session = Depends(get_db)):
+    """The desktop launcher opens the window here with this run's random token. There is no other sign-in."""
+    s = get_settings()
+    if not s.is_desktop:
+        raise HTTPException(404)
+    if not token or not secrets.compare_digest(token, s.desktop_launch_token):
+        return RedirectResponse("/login", 303)
+    m = auth.desktop_membership(db)
+    return _set_session(RedirectResponse("/" if provider.current(s) else "/setup", 303), m)
+
+
+@app.get("/setup", response_class=HTMLResponse)
+def setup_page(request: Request, error: str = "", user: User = Depends(current_user)):
+    if not get_settings().is_desktop:
+        raise HTTPException(404)
+    return render(request, "setup.html", user, error=error, chosen=provider.current(get_settings()))
+
+
+@app.post("/setup")
+def setup_save(request: Request, background: BackgroundTasks, provider_name: str = Form(..., alias="provider"),
+               model: str = Form(""), api_key: str = Form(""), csrf: str = Form(""),
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    check_csrf(user, csrf)
+    s = get_settings()
+    if not s.is_desktop:
+        raise HTTPException(404)
+    if user.role != "owner":
+        raise HTTPException(403)
+    existing = provider.current(s)
+    if provider_name not in provider.PROVIDERS:
+        return render(request, "setup.html", user, error="Pick a provider", chosen=existing)
+    key = api_key.strip()
+    if not key and existing and existing.provider == provider_name:
+        key = existing.api_key  # changing only the model: keep the saved key
+    try:
+        provider.check_key(provider_name, model, key)
+        provider.save(s, provider_name, model, key)
+    except provider.ProviderError as e:
+        return render(request, "setup.html", user, error=str(e), chosen=existing, form_provider=provider_name,
+                      form_model=model)
+    # summaries written by the old provider are redone with the new one
+    org = _org(db, user)
+    for p in db.scalars(select(Person).where(Person.org_id == org.id)):
+        p.summary_hash = ""
+    db.commit()
+    background.add_task(run_processing, org.id)
+    has_messages = db.scalar(select(func.count()).select_from(Message).where(Message.org_id == org.id))
+    return RedirectResponse("/" if has_messages else "/import?welcome=1", 303)
+
+
+@app.post("/desktop/quit")
+def desktop_quit(csrf: str = Form(""), user: User = Depends(current_user)):
+    check_csrf(user, csrf)
+    if not get_settings().is_desktop:
+        raise HTTPException(404)
+    threading.Timer(0.5, os._exit, args=(0,)).start()
+    return HTMLResponse("<p style='font-family:system-ui;margin:40px'>Unified Inbox has closed. You can close this tab.</p>")
 
 
 @app.post("/logout")
@@ -293,6 +369,95 @@ def rotate_key(csrf: str = Form(""), user: User = Depends(current_user), db: Ses
     return RedirectResponse("/settings", 303)
 
 
+# ---------------- importing messages ----------------
+
+MAX_IMPORT_ROWS = 20000
+MAX_IMPORT_BYTES = 20 * 1024 * 1024
+
+
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, done: int = -1, errors: str = "", welcome: int = 0,
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    org = _org(db, user)
+    count = db.scalar(select(func.count()).select_from(Message).where(Message.org_id == org.id))
+    return render(request, "import.html", user, done=done, errors=errors, welcome=welcome, count=count,
+                  base=get_settings().public_base_url, org=org)
+
+
+def _rows_from_upload(filename: str, raw: bytes) -> list:
+    text = raw.decode("utf-8-sig")
+    name = filename.lower()
+    if name.endswith(".csv"):
+        return list(csv.DictReader(io.StringIO(text)))
+    if name.endswith(".json"):
+        data = json.loads(text)
+        return data if isinstance(data, list) else [data]
+    return [json.loads(line) for line in text.splitlines() if line.strip()]  # .jsonl / .ndjson
+
+
+def _import_rows(db: Session, org: Org, rows: list) -> tuple[int, list[str]]:
+    created, errors = 0, []
+    for n, row in enumerate(rows, 1):
+        if isinstance(row, dict):
+            row = {k.strip().lower() if isinstance(k, str) else k: v for k, v in row.items()
+                   if v not in (None, "") and k is not None}
+        try:
+            it = InboundIn.model_validate(row)
+        except ValidationError as e:
+            if len(errors) < 5:
+                first = e.errors()[0]
+                errors.append(f"row {n}: {'.'.join(str(x) for x in first['loc'])} {first['msg'].lower()}")
+            continue
+        _, new = services.ingest_message(db, org, _inbound(it))
+        created += new
+    return created, errors
+
+
+def _inbound(it: "InboundIn") -> InboundMessage:
+    ext = it.external_id or hashlib.sha256(f"{it.channel}|{it.handle}|{it.body}|{it.sent_at}".encode()).hexdigest()[:40]
+    return InboundMessage(external_id=ext, channel=it.channel, handle=it.handle, body=it.body, sender_name=it.sender_name,
+                          sent_at=it.sent_at, conversation_ref=it.conversation_ref, direction=it.direction,
+                          profile_phone=it.phone, profile_email=it.email)
+
+
+@app.post("/import")
+async def import_file(background: BackgroundTasks, file: UploadFile = File(...), csrf: str = Form(""),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    check_csrf(user, csrf)
+    if user.role != "owner":
+        raise HTTPException(403, "Only the owner can import")
+    raw = await file.read(MAX_IMPORT_BYTES + 1)
+    if len(raw) > MAX_IMPORT_BYTES:
+        return RedirectResponse("/import?done=0&errors=The+file+is+over+20+MB", 303)
+    try:
+        rows = _rows_from_upload(file.filename or "", raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, csv.Error):
+        return RedirectResponse("/import?done=0&errors=Couldn%27t+read+the+file.+Use+CSV,+JSON+or+JSON+Lines.", 303)
+    if len(rows) > MAX_IMPORT_ROWS:
+        return RedirectResponse(f"/import?done=0&errors=Import+at+most+{MAX_IMPORT_ROWS}+messages+at+a+time", 303)
+    org = _org(db, user)
+    created, errors = _import_rows(db, org, rows)
+    db.commit()
+    if created:
+        background.add_task(run_processing, org.id)
+    from urllib.parse import urlencode
+    return RedirectResponse("/import?" + urlencode({"done": created, "errors": " | ".join(errors)}), 303)
+
+
+@app.post("/import/sample")
+def import_sample(background: BackgroundTasks, csrf: str = Form(""), user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    check_csrf(user, csrf)
+    org = _org(db, user)
+    created, _ = _import_rows(db, org, sample_rows())
+    db.commit()
+    services.resolve_org(db, org)
+    db.commit()
+    if created:
+        background.add_task(run_processing, org.id)
+    return RedirectResponse("/", 303)
+
+
 # ---------------- ingestion API ----------------
 
 class InboundIn(BaseModel):
@@ -326,12 +491,7 @@ def api_ingest(payload: InboundIn | list[InboundIn], background: BackgroundTasks
         raise HTTPException(413, "Send at most 500 messages per request")
     created = 0
     for it in items:
-        ext = it.external_id or hashlib.sha256(
-            f"{it.channel}|{it.handle}|{it.body}|{it.sent_at}".encode()).hexdigest()[:40]
-        _, new = services.ingest_message(db, org, InboundMessage(
-            external_id=ext, channel=it.channel, handle=it.handle, body=it.body, sender_name=it.sender_name,
-            sent_at=it.sent_at, conversation_ref=it.conversation_ref, direction=it.direction,
-            profile_phone=it.phone, profile_email=it.email))
+        _, new = services.ingest_message(db, org, _inbound(it))
         created += new
     db.commit()
     if created:

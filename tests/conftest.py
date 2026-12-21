@@ -6,7 +6,7 @@ import pytest
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     pg = os.getenv("TEST_DATABASE_URL")  # e.g. postgresql://app@localhost:5433/inbox_test to test on Postgres
-    monkeypatch.setenv("DATABASE_URL", pg or f"sqlite:///{tmp_path}/test.db")
+    monkeypatch.setenv("DATABASE_URL", pg or f"sqlite:///{tmp_path.as_posix()}/test.db")
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)

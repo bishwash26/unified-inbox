@@ -41,10 +41,11 @@ def ingest_message(db: Session, org: Org, m: InboundMessage) -> tuple[Message, b
     handle = m.handle.strip()[:320]
     contact = db.scalar(select(Contact).where(Contact.org_id == org.id, Contact.channel == channel, Contact.handle == handle))
     if contact is None:
-        contact = Contact(org_id=org.id, channel=channel, handle=handle, display_name=m.sender_name[:200])
+        contact = Contact(org_id=org.id, channel=channel, handle=handle,
+                          display_name=m.sender_name[:200] if m.direction == "in" else "")
         db.add(contact)
         db.flush()
-    if m.sender_name and not contact.display_name:
+    if m.direction == "in" and m.sender_name and not contact.display_name:
         contact.display_name = m.sender_name[:200]
     if m.chatwoot_contact_id:
         contact.chatwoot_contact_id = m.chatwoot_contact_id
@@ -170,12 +171,20 @@ def resolve_org(db: Session, org: Org) -> set[int]:
 
 def _refresh_person_fields(db: Session, p: Person) -> None:
     contacts = db.scalars(select(Contact).where(Contact.person_id == p.id)).all()
+    # Show a name the customer actually used ("Raj Rao", not the normalised "Rajesh Rao"), preferring full names.
+    raw = Counter()
+    for c in contacts:
+        n = " ".join((c.display_name or "").split())
+        if n and normalize_name(n):
+            raw[n] += 2 if len(n.split()) > 1 else 1
     names = Counter()
     for c in contacts:
         for i in c.identifiers:
             if i.kind == "name" and not i.third_party:
                 names[i.value] += 2 if len(i.value.split()) > 1 else 1
-    if names:
+    if raw:
+        p.display_name = max(raw.items(), key=lambda kv: (kv[1], len(kv[0])))[0]
+    elif names:
         best = names.most_common(1)[0][0]
         p.display_name = best.title()
     elif contacts:

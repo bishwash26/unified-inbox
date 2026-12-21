@@ -1,2 +1,4 @@
 -r requirements.txt
+keyring==25.7.0
+platformdirs==4.16.0
 pytest==9.1.1

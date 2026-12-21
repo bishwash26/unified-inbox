@@ -46,8 +46,8 @@ def _sign(data: str) -> str:
     return _b64(hmac.new(get_settings().session_secret.encode(), data.encode(), hashlib.sha256).digest())
 
 
-def make_session_cookie(email: str, org_id: int, role: str) -> str:
-    payload = _b64(json.dumps({"e": email, "o": org_id, "r": role, "x": int(time.time()) + SESSION_TTL,
+def make_session_cookie(email: str, org_id: int, role: str, ttl: int = SESSION_TTL) -> str:
+    payload = _b64(json.dumps({"e": email, "o": org_id, "r": role, "x": int(time.time()) + ttl,
                                "c": secrets.token_urlsafe(16)}).encode())
     return f"{payload}.{_sign(payload)}"
 
@@ -105,6 +105,20 @@ def membership_for(db: Session, email: str, sub: str | None = None) -> Membershi
     if m is not None and sub and not m.user_sub:
         m.user_sub = sub
     db.commit()
+    return m
+
+
+DESKTOP_EMAIL = "you@this-computer"
+DESKTOP_SESSION_TTL = 30 * 24 * 3600  # the cookie only lives as long as this run's random session secret
+
+
+def desktop_membership(db: Session) -> Membership:
+    """The desktop app has one local user, the owner. No sign-in: whoever runs the app owns its data."""
+    m = membership_for(db, DESKTOP_EMAIL)
+    if m is None:  # a database copied from a server: act as its first owner
+        m = db.scalar(select(Membership).where(Membership.role == "owner").order_by(Membership.id).limit(1))
+    if m is None:
+        raise HTTPException(500, "This database has no owner")
     return m
 
 

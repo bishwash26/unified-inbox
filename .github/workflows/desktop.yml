@@ -1,0 +1,73 @@
+# Builds the desktop app for macOS, Windows and Linux.
+# Push a tag such as v0.1.0 to publish the downloads on a GitHub Release; "Run workflow" builds them without a release.
+name: Desktop app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            asset: UnifiedInbox-macOS.zip
+          - os: windows-latest
+            asset: UnifiedInbox-Windows.zip
+          - os: ubuntu-22.04
+            asset: UnifiedInbox-Linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-desktop.txt pyinstaller==6.22.3 pytest==9.1.1
+      - name: Test
+        run: python -m pytest -q
+      - name: Build
+        env:
+          APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
+        run: pyinstaller --noconfirm desktop/unified-inbox.spec
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "dist/Unified Inbox.app" "${{ matrix.asset }}"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/UnifiedInbox.exe -DestinationPath "${{ matrix.asset }}"
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "${{ matrix.asset }}" -C dist unified-inbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "Unified Inbox $TAG" \
+            --notes "Download the file for your computer, unzip it and open Unified Inbox. See the README for first-run steps."

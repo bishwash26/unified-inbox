@@ -24,7 +24,7 @@
       <td class="muted small">{{ p.last_message_at.strftime("%d %b %H:%M") if p.last_message_at else "" }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="4" class="muted">Nobody here yet. Messages appear once a channel sends them to this app (see Settings).</td></tr>
+    <tr><td colspan="4" class="muted">{% if q %}No one matches that search.{% elif show == "open" %}Nobody is waiting on an answer. <a href="/?show=all">See everyone</a>, or <a href="/import">add messages</a>.{% else %}Nobody here yet. <a href="/import">Import a file or load the sample inbox</a>.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Import · Unified Inbox{% endblock %}
+{% block content %}
+<h1>{% if welcome %}Add your first messages{% else %}Import messages{% endif %}</h1>
+{% if done >= 0 %}
+  <p class="card {{ 'ok' if done else 'warn' }}">{{ done }} new message{{ "s" if done != 1 }} imported.{% if done %} Linking people and writing summaries now; this can take a minute.{% endif %}
+  {% if errors %}<br><span class="error small">Skipped: {{ errors }}</span>{% endif %}</p>
+{% endif %}
+<div class="cols">
+  <section class="card">
+    <h2>Try it with sample data</h2>
+    <p>A made-up guesthouse inbox: 12 messages from 7 people over WhatsApp, email, calls, web chat and Instagram.
+       It shows channels being linked, a possible match to review, and a relative's number that isn't linked.</p>
+    <form method="post" action="/import/sample">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button>Load the sample inbox</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Import a file</h2>
+    <p>CSV, JSON or JSON Lines, one message per row. Needed columns: <code>channel</code>, <code>handle</code>
+       (the phone number, email or username it came from) and <code>body</code>. Optional: <code>sender_name</code>,
+       <code>sent_at</code>, <code>external_id</code>, <code>direction</code> (in or out).</p>
+    {% if user.role == "owner" %}
+    <form method="post" action="/import" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <input type="file" name="file" accept=".csv,.json,.jsonl,.ndjson" required>
+      <p><button>Import</button></p>
+    </form>
+    {% endif %}
+    {% if provider_cfg and provider_cfg.uses_model %}
+    <p class="muted small">Each person gets one call to {{ provider_cfg.model }} on your API key, so a large file costs more.</p>
+    {% endif %}
+  </section>
+</div>
+<section class="card">
+  <h2>Send messages from another tool</h2>
+  <p>Programs on this computer can post messages while the app is open:</p>
+  <pre>POST {{ base }}/api/v1/messages
+X-Ingest-Key: {{ org.ingest_key if user.role == "owner" else "(owner only)" }}
+{"channel": "whatsapp", "handle": "+61491570110", "sender_name": "Priya", "body": "Can I check in early?"}</pre>
+  {% if settings.is_desktop %}<p class="muted small">Webhooks from online services such as Chatwoot can't reach an app on your computer. Export from them and import the file here instead.</p>{% endif %}
+</section>
+<p class="muted">{{ count }} message{{ "s" if count != 1 }} stored so far. <a href="/">Go to people</a></p>
+{% endblock %}
